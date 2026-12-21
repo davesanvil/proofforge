@@ -79,7 +79,9 @@ class MiddlewareAuditLog:
 
 def _is_loopback_http_url(raw_url: str) -> bool:
     """Permit only bare http/https loopback origin URLs to prevent SSRF via verifier URLs."""
-    if not isinstance(raw_url, str) or not raw_url or any(ch.isspace() for ch in raw_url):
+    if not isinstance(raw_url, str) or not raw_url:
+        return False
+    if any(ch.isspace() for ch in raw_url) or any(ch in raw_url for ch in ("?", "#", ";")):
         return False
     try:
         split = urllib.parse.urlsplit(raw_url)
@@ -101,12 +103,11 @@ class DigestVerifierClient:
     """Queries the trusted local ProofForge Registry for verified STL digests."""
 
     def __init__(self, default_base_url: str, timeout_s: float = 0.8) -> None:
-        raw = default_base_url.strip() if isinstance(default_base_url, str) else ""
-        if not _is_loopback_http_url(raw):
+        if not isinstance(default_base_url, str) or not _is_loopback_http_url(default_base_url):
             raise ValueError(
                 f"default verifier registry_url must be a bare http/https loopback URL: {default_base_url!r}"
             )
-        self._default_base_url = raw.rstrip("/")
+        self._default_base_url = default_base_url.rstrip("/")
         self._timeout_s = timeout_s
 
     def verify(
@@ -119,10 +120,9 @@ class DigestVerifierClient:
         override_base_url: str | None = None,
     ) -> tuple[bool, dict]:
         if override_base_url is not None:
-            candidate = override_base_url.strip() if isinstance(override_base_url, str) else ""
-            if not _is_loopback_http_url(candidate):
+            if not isinstance(override_base_url, str) or not _is_loopback_http_url(override_base_url):
                 return False, {"error": "invalid_verifier_override_url"}
-            base = candidate.rstrip("/")
+            base = override_base_url.rstrip("/")
         else:
             base = self._default_base_url
         if not _is_loopback_http_url(base):
@@ -221,11 +221,11 @@ class ProofForgeGuardServicer(
                         reason=f"unknown config key: {key}",
                     )
             if "registry_verify_url" in cfg.fields:
-                val = cfg.fields["registry_verify_url"].string_value.strip()
-                if val and not _is_loopback_http_url(val):
+                val = cfg.fields["registry_verify_url"].string_value
+                if val != "" and not _is_loopback_http_url(val):
                     return sm_pb2.ValidateConfigResponse(
                         valid=False,
-                        reason="registry_verify_url must be an http/https loopback URL",
+                        reason="registry_verify_url must be a bare http/https loopback URL",
                     )
         return sm_pb2.ValidateConfigResponse(valid=True, reason="")
 

@@ -206,8 +206,13 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
             "http://localhost//",
             "http://user@localhost:18400",
             "http://localhost#frag",
+            "http://localhost?",
+            "http://localhost#",
+            " http://localhost ",
+            "   ",
+            "http://localhost:99999",
         ):
-            with self.assertRaises(ValueError, msg=f"default URL should fail: {bad_url}"):
+            with self.assertRaises(ValueError, msg=f"default URL should fail: {bad_url!r}"):
                 guard.DigestVerifierClient(bad_url)
             client = guard.DigestVerifierClient("http://127.0.0.1:18400")
             ok, info = client.verify(
@@ -215,15 +220,15 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
                 order_id="NP-1225",
                 override_base_url=bad_url,
             )
-            self.assertFalse(ok, msg=f"override URL should fail: {bad_url}")
+            self.assertFalse(ok, msg=f"override URL should fail: {bad_url!r}")
             self.assertEqual(info.get("error"), "invalid_verifier_override_url")
 
-        bad_cfg = struct_pb2.Struct()
-        bad_cfg["registry_verify_url"] = "http://localhost/;p=1"
-        val_resp = self.servicer.ValidateConfig(
-            sm_pb2.ValidateConfigRequest(config=bad_cfg), _FakeRpcContext()
-        )
-        self.assertFalse(val_resp.valid)
+            bad_cfg = struct_pb2.Struct()
+            bad_cfg["registry_verify_url"] = bad_url
+            val_resp = self.servicer.ValidateConfig(
+                sm_pb2.ValidateConfigRequest(config=bad_cfg), _FakeRpcContext()
+            )
+            self.assertFalse(val_resp.valid, msg=f"ValidateConfig should fail: {bad_url!r}")
 
         # Missing receipt_id fails closed before calling verifier.
         body = json.dumps(
