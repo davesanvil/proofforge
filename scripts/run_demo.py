@@ -106,17 +106,24 @@ def _run(
     except subprocess.TimeoutExpired as exc:
         out_raw = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         err_raw = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        # Scrub full output BEFORE tail-truncating so secrets straddling the cut boundary never leak.
+        out_clean = _scrub_text(out_raw, redact_values)
+        err_clean = _scrub_text(err_raw, redact_values)
         raise RuntimeError(
             f"Command timed out after {timeout}s: {' '.join(safe_cmd)}\n"
-            f"STDOUT:\n{_scrub_text(out_raw[-1200:], redact_values)}\n"
-            f"STDERR:\n{_scrub_text(err_raw[-1200:], redact_values)}"
+            f"STDOUT:\n{out_clean[-1200:]}\n"
+            f"STDERR:\n{err_clean[-1200:]}"
         ) from None
+    out_clean = _scrub_text(proc.stdout or "", redact_values) if redact_values else (proc.stdout or "")
+    err_clean = _scrub_text(proc.stderr or "", redact_values) if redact_values else (proc.stderr or "")
     if check and proc.returncode != 0:
         raise RuntimeError(
             f"Command failed ({proc.returncode}): {' '.join(safe_cmd)}\n"
-            f"STDOUT:\n{_scrub_text(proc.stdout[-1200:], redact_values)}\n"
-            f"STDERR:\n{_scrub_text(proc.stderr[-1200:], redact_values)}"
+            f"STDOUT:\n{out_clean[-1200:]}\n"
+            f"STDERR:\n{err_clean[-1200:]}"
         )
+    if redact_values:
+        return subprocess.CompletedProcess(safe_cmd, proc.returncode, out_clean, err_clean)
     return proc
 
 
@@ -194,28 +201,25 @@ def _read_proc_cmdline(pid: int) -> str:
 
 
 def _terminate_proc_entry(entry: dict) -> bool:
-    """Terminate a ProofForge-owned process group ONLY after confirming live PID/command identity."""
+    """Terminate a ProofForge-owned process group ONLY after verifying live cmdline and PGID identity."""
     pid = int(entry.get("pid") or 0)
     saved_pgid = entry.get("pgid")
     cmd_hint = str(entry.get("cmd_hint") or "").strip()
-    if pid <= 1:
+    if pid <= 1 or not isinstance(saved_pgid, int) or saved_pgid != pid or not cmd_hint:
         return False
     live_cmd = _read_proc_cmdline(pid)
-    if not live_cmd:
-        return False
-    if cmd_hint and cmd_hint not in live_cmd:
-        # PID was reused by an unrelated process; refuse to signal it.
+    if not live_cmd or cmd_hint not in live_cmd:
+        # PID was reused or cmdline unavailable; fail closed and refuse to signal.
         return False
     try:
         live_pgid = os.getpgid(pid)
     except OSError:
         return False
-    use_pg = isinstance(saved_pgid, int) and live_pgid == saved_pgid and live_pgid == pid
+    if live_pgid != saved_pgid:
+        # PGID mismatch means this is not our recorded session leader; never fall back to os.kill(pid).
+        return False
     try:
-        if use_pg:
-            os.killpg(live_pgid, signal.SIGTERM)
-        else:
-            os.kill(pid, signal.SIGTERM)
+        os.killpg(live_pgid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         return False
     deadline = time.time() + 5.0
@@ -225,11 +229,13 @@ def _terminate_proc_entry(entry: dict) -> bool:
             time.sleep(0.2)
         except ProcessLookupError:
             return True
+    # Re-verify cmdline and PGID before escalating to SIGKILL.
+    if cmd_hint not in _read_proc_cmdline(pid):
+        return False
     try:
-        if use_pg:
-            os.killpg(live_pgid, signal.SIGKILL)
-        else:
-            os.kill(pid, signal.SIGKILL)
+        if os.getpgid(pid) != saved_pgid:
+            return False
+        os.killpg(live_pgid, signal.SIGKILL)
     except OSError:
         pass
     return True
@@ -592,9 +598,23 @@ def _extract_json_object(text: str) -> dict | None:
         return None
 
 
-def _inspect_run_docker_containers(run_label: str) -> list[dict]:
-    """Return Docker inspect metadata strictly for live containers tagged with this run's unique label."""
-    ps_res = _run(_docker_cmd(["ps", "-q"]), check=False)
+def _inspect_run_docker_containers(
+    run_label: str, *, isolation_role: str | None = None
+) -> list[dict]:
+    """Return Docker inspect metadata strictly for live OpenShell containers carrying this run's namespace label."""
+    if not isinstance(run_label, str) or not run_label.strip():
+        return []
+    ps_args = [
+        "ps",
+        "-q",
+        "--filter",
+        "label=openshell.ai/managed-by=openshell",
+        "--filter",
+        f"label=openshell.ai/sandbox-namespace={run_label}",
+    ]
+    if isolation_role:
+        ps_args.extend(["--filter", f"label=openshell.ai/isolation-role={isolation_role}"])
+    ps_res = _run(_docker_cmd(ps_args), check=False)
     if ps_res.returncode != 0:
         return []
     cids = [line.strip() for line in ps_res.stdout.splitlines() if line.strip()]
@@ -611,25 +631,45 @@ def _inspect_run_docker_containers(run_label: str) -> list[dict]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        labels = item.get("Config", {}).get("Labels") or {}
-        if any(str(v) == run_label for v in labels.values()):
-            matched.append(item)
+        labels = item.get("Config", {}).get("Labels")
+        if not isinstance(labels, dict):
+            continue
+        if labels.get("openshell.ai/managed-by") != "openshell":
+            continue
+        if labels.get("openshell.ai/sandbox-namespace") != run_label:
+            continue
+        if isolation_role and labels.get("openshell.ai/isolation-role") != isolation_role:
+            continue
+        matched.append(item)
     return matched
 
 
+def _extract_run_owned_oc_sandboxes(run_label: str) -> set[str]:
+    """Return exact `oc-*` sandbox names strictly from OpenShell's canonical container labels for this run."""
+    names: set[str] = set()
+    for citem in _inspect_run_docker_containers(run_label):
+        labels = citem.get("Config", {}).get("Labels")
+        if not isinstance(labels, dict):
+            continue
+        sb_name = labels.get("openshell.ai/sandbox-name")
+        if isinstance(sb_name, str) and sb_name.startswith("oc-"):
+            names.add(sb_name)
+    return names
+
+
 def _export_supervisor_ocsf(ocsf_dir: Path, run_label: str, owned_sandboxes: list[str]) -> dict[str, int]:
-    """Capture untouched `OCSF-JSON {...}` lines strictly from live supervisor containers carrying this run's label."""
+    """Capture untouched `OCSF-JSON {...}` lines strictly from live OpenShell supervisor containers owned by this run."""
     if not owned_sandboxes:
         return {}
     counts: dict[str, int] = {}
-    owned_set = set(owned_sandboxes)
-    for item in _inspect_run_docker_containers(run_label):
+    owned_set = {s for s in owned_sandboxes if isinstance(s, str) and s.strip()}
+    for item in _inspect_run_docker_containers(run_label, isolation_role="supervisor"):
         cname = str(item.get("Name", "")).lstrip("/")
-        if "supervisor" not in cname.lower():
+        labels = item.get("Config", {}).get("Labels")
+        if not isinstance(labels, dict):
             continue
-        labels = item.get("Config", {}).get("Labels") or {}
-        label_vals = {str(v) for v in labels.values()}
-        if not (label_vals & owned_set or any(f"--{sb}-" in cname for sb in owned_set)):
+        sb_name = labels.get("openshell.ai/sandbox-name")
+        if not isinstance(sb_name, str) or sb_name not in owned_set:
             continue
         cid = str(item.get("Id", "")) or cname
         logs = _run(_docker_cmd(["logs", cid]), check=False, timeout=30.0)
@@ -1109,21 +1149,10 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
             check=False,
         )
     finally:
-        # Record ONLY OpenClaw sandboxes whose live Docker container carries THIS run's unique
-        # `sandbox_label = proofforge-<run_id>` (eliminating concurrent-run adoption ambiguity).
-        run_labeled_names: set[str] = set()
-        for citem in _inspect_run_docker_containers(run_label):
-            cname = str(citem.get("Name", "")).lstrip("/")
-            labels = citem.get("Config", {}).get("Labels") or {}
-            for v in labels.values():
-                if isinstance(v, str) and v.startswith("oc-"):
-                    run_labeled_names.add(v)
-            if "--oc-" in cname:
-                part = cname.split("--", 1)[1]
-                # Container naming format: openshell-default--<sandbox-name>-<uuid>[-supervisor]
-                seg = part.split("-")
-                if len(seg) >= 2 and seg[0] == "oc":
-                    run_labeled_names.add(f"{seg[0]}-{seg[1]}")
+        # Record ONLY OpenClaw sandboxes whose live Docker container carries OpenShell's exact
+        # canonical ownership labels (`openshell.ai/managed-by=openshell`,
+        # `openshell.ai/sandbox-namespace=<run_label>`, `openshell.ai/sandbox-name=oc-...`).
+        run_labeled_names = _extract_run_owned_oc_sandboxes(run_label)
         post_oc_ok, post_oc_items = _list_sandboxes()
         if post_oc_ok:
             for nm, _phase in post_oc_items:

@@ -80,7 +80,7 @@ proofforge/
 │   ├── doctor.py              # Prerequisite checker (`make doctor`)
 │   ├── run_demo.py            # End-to-end live runner & clean teardown (`make demo` / `make down`)
 │   └── verify_run.py          # Independent end-to-end verification gate (`make verify`)
-├── tests/                     # 21 automated tests (CAD, metrology, registry, OCSF, policies, middleware)
+├── tests/                     # 24 automated tests (CAD, metrology, registry, OCSF, policies, middleware, runner safety)
 ├── OPENSHELL_FEEDBACK.md      # Detailed first-hand NVIDIA OpenShell engineering feedback
 └── Makefile                   # doctor / test / demo / verify / down
 ```
@@ -104,8 +104,8 @@ proofforge/
 make doctor
 
 # 2. Run the automated test suite
-#    - Zero-dependency Python 3.11+ runs 15 stdlib tests immediately
-#    - With middleware/requirements.txt installed, `make test` auto-builds gRPC stubs and runs all 21/21 tests
+#    - Zero-dependency Python 3.11+ runs 18 stdlib tests immediately
+#    - With middleware/requirements.txt installed, `make test` auto-builds gRPC stubs and runs all 24/24 tests
 make test
 
 # 3. Run the complete live OpenClaw + NVIDIA OpenShell demo and launch the 3D Workshop Console

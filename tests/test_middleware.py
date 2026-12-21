@@ -198,13 +198,28 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
     def test_rejects_non_loopback_override_and_missing_metadata(self) -> None:
         from google.protobuf import struct_pb2
 
-        with self.assertRaises(ValueError):
-            guard.DigestVerifierClient("http://evil.example:18400")
-        with self.assertRaises(ValueError):
-            guard.DigestVerifierClient("http://127.0.0.1:18400/unexpected?x=1")
+        for bad_url in (
+            "http://evil.example:18400",
+            "http://127.0.0.1:18400/unexpected?x=1",
+            "http://localhost/;p=1",
+            "http://127.0.0.1:18400;p=1",
+            "http://localhost//",
+            "http://user@localhost:18400",
+            "http://localhost#frag",
+        ):
+            with self.assertRaises(ValueError, msg=f"default URL should fail: {bad_url}"):
+                guard.DigestVerifierClient(bad_url)
+            client = guard.DigestVerifierClient("http://127.0.0.1:18400")
+            ok, info = client.verify(
+                artifact_sha256=self.good_sha,
+                order_id="NP-1225",
+                override_base_url=bad_url,
+            )
+            self.assertFalse(ok, msg=f"override URL should fail: {bad_url}")
+            self.assertEqual(info.get("error"), "invalid_verifier_override_url")
 
         bad_cfg = struct_pb2.Struct()
-        bad_cfg["registry_verify_url"] = "http://evil.example:18400"
+        bad_cfg["registry_verify_url"] = "http://localhost/;p=1"
         val_resp = self.servicer.ValidateConfig(
             sm_pb2.ValidateConfigRequest(config=bad_cfg), _FakeRpcContext()
         )

@@ -79,17 +79,21 @@ class MiddlewareAuditLog:
 
 def _is_loopback_http_url(raw_url: str) -> bool:
     """Permit only bare http/https loopback origin URLs to prevent SSRF via verifier URLs."""
+    if not isinstance(raw_url, str) or not raw_url or any(ch.isspace() for ch in raw_url):
+        return False
     try:
+        split = urllib.parse.urlsplit(raw_url)
         parsed = urllib.parse.urlparse(raw_url)
+        _ = split.port
     except ValueError:
         return False
-    if parsed.scheme not in {"http", "https"}:
+    if split.scheme not in {"http", "https"}:
         return False
-    if parsed.username is not None or parsed.password is not None:
+    if split.username is not None or split.password is not None:
         return False
-    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+    if split.path not in {"", "/"} or parsed.params or split.query or split.fragment:
         return False
-    host = (parsed.hostname or "").lower()
+    host = (split.hostname or "").lower()
     return host in {"127.0.0.1", "localhost", "::1"}
 
 
@@ -97,10 +101,12 @@ class DigestVerifierClient:
     """Queries the trusted local ProofForge Registry for verified STL digests."""
 
     def __init__(self, default_base_url: str, timeout_s: float = 0.8) -> None:
-        cleaned = default_base_url.strip().rstrip("/")
-        if not _is_loopback_http_url(cleaned):
-            raise ValueError(f"default verifier registry_url must be a bare http/https loopback URL: {default_base_url!r}")
-        self._default_base_url = cleaned
+        raw = default_base_url.strip() if isinstance(default_base_url, str) else ""
+        if not _is_loopback_http_url(raw):
+            raise ValueError(
+                f"default verifier registry_url must be a bare http/https loopback URL: {default_base_url!r}"
+            )
+        self._default_base_url = raw.rstrip("/")
         self._timeout_s = timeout_s
 
     def verify(
@@ -112,9 +118,13 @@ class DigestVerifierClient:
         receipt_id: str = "",
         override_base_url: str | None = None,
     ) -> tuple[bool, dict]:
-        if override_base_url and not _is_loopback_http_url(override_base_url):
-            return False, {"error": "invalid_verifier_override_url"}
-        base = (override_base_url or self._default_base_url).strip().rstrip("/")
+        if override_base_url is not None:
+            candidate = override_base_url.strip() if isinstance(override_base_url, str) else ""
+            if not _is_loopback_http_url(candidate):
+                return False, {"error": "invalid_verifier_override_url"}
+            base = candidate.rstrip("/")
+        else:
+            base = self._default_base_url
         if not _is_loopback_http_url(base):
             return False, {"error": "invalid_verifier_base_url"}
         params: dict[str, str] = {"sha256": artifact_sha256, "order_id": order_id}
