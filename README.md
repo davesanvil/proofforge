@@ -44,7 +44,7 @@ flowchart LR
     MW -->|Rev 2 PASS receipt verified| PROV["OpenShell Provider Token Injection<br/>Real X-ProofForge-Token added outside sandbox"]
     PROV --> REG
     REG -->|POST /v1/publish/*| GATE["HTTP 403 HUMAN_APPROVAL_REQUIRED"]
-    REG --> UI["ProofForge Workshop Console<br/>3D STL Viewer · 6x Ghost Gauge Loupe · OCSF Ledger"]
+    REG --> UI["ProofForge Workshop Console<br/>3D STL Viewer · Magnified Ghost Gauge · OCSF Ledger"]
 ```
 
 ---
@@ -80,7 +80,7 @@ proofforge/
 │   ├── doctor.py              # Prerequisite checker (`make doctor`)
 │   ├── run_demo.py            # End-to-end live runner & clean teardown (`make demo` / `make down`)
 │   └── verify_run.py          # Independent end-to-end verification gate (`make verify`)
-├── tests/                     # 20 automated tests (CAD, metrology, registry, OCSF, policies, middleware)
+├── tests/                     # 21 automated tests (CAD, metrology, registry, OCSF, policies, middleware)
 ├── OPENSHELL_FEEDBACK.md      # Detailed first-hand NVIDIA OpenShell engineering feedback
 └── Makefile                   # doctor / test / demo / verify / down
 ```
@@ -105,7 +105,7 @@ make doctor
 
 # 2. Run the automated test suite
 #    - Zero-dependency Python 3.11+ runs 15 stdlib tests immediately
-#    - With middleware/requirements.txt installed, `make test` auto-builds gRPC stubs and runs all 20/20 tests
+#    - With middleware/requirements.txt installed, `make test` auto-builds gRPC stubs and runs all 21/21 tests
 make test
 
 # 3. Run the complete live OpenClaw + NVIDIA OpenShell demo and launch the 3D Workshop Console

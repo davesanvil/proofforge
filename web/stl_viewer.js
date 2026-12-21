@@ -534,7 +534,11 @@
   };
 
   ProofForgeSTLViewer.prototype.setCameraMode = function (mode) {
-    if (mode !== "sequence" && this.sequence.active) {
+    if (mode === "sequence") {
+      this.startSequence();
+      return;
+    }
+    if (this.sequence.active) {
       this.sequence.active = false;
       this._emitCaption("");
     }
@@ -559,11 +563,9 @@
       this.target.gaugeAlpha = 1.0;
       this.target.loupeAlpha = 1.0;
       this._emitCaption("");
-    } else if (mode === "sequence") {
-      this.startSequence();
     }
 
-    if (this.reducedMotion && mode !== "sequence") {
+    if (this.reducedMotion) {
       this._snapCameraToTarget();
     }
   };
@@ -1898,7 +1900,7 @@
     ctx.stroke();
 
     // Unclipped top legend plaque seated cleanly above the brass bezel
-    const topLabel = "PIN Ø4.00 / BORE Ø4.50";
+    const topLabel = "PIN Ø" + gm.pinD.toFixed(2) + " / BORE Ø" + gm.holeD.toFixed(2);
     ctx.font = '700 9.5px "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace';
     const topW = ctx.measureText(topLabel).width + 12;
     const topX = Math.max(10, Math.min(cx - topW * 0.5, w - topW - 10));
@@ -1944,8 +1946,8 @@
     // Required explicit exaggeration caption plate directly below the loupe
     const caption =
       w < 420
-        ? "6× BORE INSET — EXAGGERATED FOR CLARITY"
-        : "6× MAGNIFIED BORE INSET — EXAGGERATED FOR CLARITY";
+        ? "BORE INSET — EXAGGERATED FOR CLARITY"
+        : "MAGNIFIED BORE INSET — EXAGGERATED FOR CLARITY";
     ctx.font = '700 9px "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace';
     const capW = Math.min(w - 20, ctx.measureText(caption).width + 14);
     const capX = Math.max(10, Math.min(cx - capW * 0.5, w - capW - 10));

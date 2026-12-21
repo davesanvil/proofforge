@@ -158,7 +158,7 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
     else:
         add("openshell_prover_counterexample", "UNVERIFIED", "missing prover_overbroad.json")
 
-    # 4. Real OpenShell OCSF v1.8.0 JSONL telemetry (gateway + supervisor + network + denials).
+    # 4. Real OpenShell OCSF v1.8.0 JSONL telemetry (gateway + supervisor + network + prohibited destination denials).
     ocsf_files = [
         p
         for p in sorted(ocsf_dir.glob("*.jsonl"))
@@ -171,45 +171,56 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
         ocsf_dom = ev_eval["openshell_ocsf"]
         slots = ocsf_dom["slots"]
         streams = sorted({e.get("source_stream", "unknown") for e in ocsf_events})
-        ok = ocsf_dom["status"] == "VERIFIED" and len(parse_errors) == 0
+        prohibited_net_denial = any(
+            e.get("class_uid") in (4001, 4002)
+            and e.get("decision") == "DENIED"
+            and (
+                "untrusted-vendor.example" in str(e.get("host", "")).lower()
+                or "/v1/publish" in str(e.get("path", "")).lower()
+                or "untrusted-vendor.example" in json.dumps(e.get("raw", {})).lower()
+                or "/v1/publish" in json.dumps(e.get("raw", {})).lower()
+            )
+            for e in ocsf_events
+        )
+        ok = ocsf_dom["status"] == "VERIFIED" and prohibited_net_denial and len(parse_errors) == 0
         add(
             "openshell_ocsf_telemetry",
             "PASS" if ok else "FAIL",
-            f"events={len(ocsf_events)} denied={ocsf_dom['denied_events_count']} streams={streams} slots={sum(1 for v in slots.values() if v == 'VERIFIED')}/{len(slots)} parse_errors={len(parse_errors)}",
+            f"events={len(ocsf_events)} denied={ocsf_dom['denied_events_count']} prohibited_net_denial={prohibited_net_denial} streams={streams} slots={sum(1 for v in slots.values() if v == 'VERIFIED')}/{len(slots)} parse_errors={len(parse_errors)}",
         )
     else:
         add("openshell_ocsf_telemetry", "UNVERIFIED", f"no OCSF jsonl files in {ocsf_dir}")
 
-    # 5. Pre-credentials Supervisor Middleware decisions + OCSF correlation_uid proof.
+    # 5. Pre-credentials Supervisor Middleware decisions + distinct decision-specific OCSF correlation_uid proof.
     mw_path = ocsf_dir / "middleware-guard.jsonl"
     if not mw_path.is_file():
         mw_path = logs_dir / "middleware.jsonl"
     mw_events = _load_jsonl(mw_path)
-    if mw_events:
-        denied_rev1 = any(
-            e.get("decision") == "DENY"
+    if mw_events and rev1_sha and rev2_sha:
+        rev1_denies = [
+            e
+            for e in mw_events
+            if e.get("decision") == "DENY"
             and e.get("reason_code") == "unverified_artifact_digest"
-            and (rev1_sha is None or e.get("artifact_sha256") == rev1_sha)
+            and e.get("artifact_sha256") == rev1_sha
+        ]
+        rev2_allows = [
+            e
             for e in mw_events
-        )
-        allowed_rev2 = any(
-            e.get("decision") == "ALLOW"
+            if e.get("decision") == "ALLOW"
             and e.get("reason_code") == "verified_digest_match"
-            and (rev2_sha is None or e.get("artifact_sha256") == rev2_sha)
-            for e in mw_events
-        )
+            and e.get("artifact_sha256") == rev2_sha
+        ]
+        denied_rev1 = len(rev1_denies) >= 1
+        allowed_rev2 = len(rev2_allows) >= 1
         ok = denied_rev1 and allowed_rev2
         add(
             "openshell_supervisor_middleware",
             "PASS" if ok else "FAIL",
             f"records={len(mw_events)} rev1_denied_pre_creds={denied_rev1} rev2_allowed_verified={allowed_rev2}",
         )
-        # Correlate middleware request_ids against authentic OpenShell OCSF correlation_uids.
-        mw_req_ids = {
-            str(e.get("request_id", "")).strip()
-            for e in mw_events
-            if e.get("decision") in ("DENY", "ALLOW") and str(e.get("request_id", "")).strip()
-        }
+        # Require BOTH a non-empty Rev 1 DENY request_id and a distinct non-empty Rev 2 ALLOW request_id
+        # to correlate directly with authentic OpenShell OCSF metadata.correlation_uid records.
         ocsf_corr_ids = set()
         for ev in ocsf_events:
             raw = ev.get("raw") if isinstance(ev.get("raw"), dict) else {}
@@ -217,19 +228,22 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
             cid = str(meta.get("correlation_uid", "")).strip()
             if cid:
                 ocsf_corr_ids.add(cid)
-        matched_corr = sorted(mw_req_ids & ocsf_corr_ids)
-        if mw_req_ids and ocsf_events:
-            ok_corr = len(matched_corr) == len(mw_req_ids)
+        rev1_ids = {str(e.get("request_id", "")).strip() for e in rev1_denies if str(e.get("request_id", "")).strip()}
+        rev2_ids = {str(e.get("request_id", "")).strip() for e in rev2_allows if str(e.get("request_id", "")).strip()}
+        rev1_corr = sorted(rev1_ids & ocsf_corr_ids)
+        rev2_corr = sorted(rev2_ids & ocsf_corr_ids)
+        distinct_pair = bool(rev1_corr and rev2_corr and set(rev1_corr) != set(rev2_corr))
+        if ocsf_events:
             add(
                 "ocsf_middleware_correlation",
-                "PASS" if ok_corr else "FAIL",
-                f"correlated_request_ids={len(matched_corr)}/{len(mw_req_ids)}",
+                "PASS" if distinct_pair else "FAIL",
+                f"rev1_deny_corr={len(rev1_corr)} rev2_allow_corr={len(rev2_corr)} distinct={distinct_pair}",
             )
         else:
-            add("ocsf_middleware_correlation", "UNVERIFIED", "missing middleware request_ids or OCSF events")
+            add("ocsf_middleware_correlation", "UNVERIFIED", "missing OCSF events")
     else:
-        add("openshell_supervisor_middleware", "UNVERIFIED", f"missing {mw_path}")
-        add("ocsf_middleware_correlation", "UNVERIFIED", f"missing {mw_path}")
+        add("openshell_supervisor_middleware", "UNVERIFIED", f"missing {mw_path} or STL digests")
+        add("ocsf_middleware_correlation", "UNVERIFIED", f"missing {mw_path} or STL digests")
 
     # 6. OpenClaw run proof + sandbox Landlock/L7 confinement probes.
     oc_run = _load_json(artifacts / "openclaw_run.json")

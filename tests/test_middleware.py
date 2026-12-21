@@ -12,13 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 MIDDLEWARE_DIR = ROOT / "middleware"
 GEN_DIR = MIDDLEWARE_DIR / "gen"
 
-HAS_GRPC_STUBS = (GEN_DIR / "supervisor_middleware_pb2.py").exists()
-if HAS_GRPC_STUBS:
+HAS_GRPC_STUBS = False
+if (GEN_DIR / "supervisor_middleware_pb2.py").exists():
     sys.path.insert(0, str(MIDDLEWARE_DIR))
     sys.path.insert(0, str(GEN_DIR))
-    import extension_pb2  # type: ignore
-    import proofforge_guard as guard  # type: ignore
-    import supervisor_middleware_pb2 as sm_pb2  # type: ignore
+    try:
+        import extension_pb2  # type: ignore
+        import proofforge_guard as guard  # type: ignore
+        import supervisor_middleware_pb2 as sm_pb2  # type: ignore
+        HAS_GRPC_STUBS = True
+    except ImportError:
+        HAS_GRPC_STUBS = False
 
 
 class _StubVerifier:
@@ -26,12 +30,27 @@ class _StubVerifier:
         self._map = verified_map
         self._fail_closed = fail_closed
 
-    def verify(self, *, artifact_sha256: str, order_id: str, override_base_url=None):
+    def verify(
+        self,
+        *,
+        artifact_sha256: str,
+        order_id: str,
+        revision: str = "",
+        receipt_id: str = "",
+        override_base_url=None,
+    ):
+        if override_base_url and not guard._is_loopback_http_url(override_base_url):
+            return False, {"error": "invalid_verifier_override_url"}
         if self._fail_closed:
             return False, {"error": "verifier_unreachable: simulated outage"}
-        receipt_id = self._map.get(artifact_sha256)
-        if receipt_id:
-            return True, {"verified": True, "receipt_id": receipt_id, "order_id": order_id}
+        expected_rcpt = self._map.get(artifact_sha256)
+        if expected_rcpt and (not receipt_id or receipt_id == expected_rcpt):
+            return True, {
+                "verified": True,
+                "receipt_id": expected_rcpt,
+                "order_id": order_id,
+                "revision": revision,
+            }
         return False, {"verified": False, "reason": "no_passing_receipt"}
 
 
@@ -107,7 +126,12 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
 
     def test_blocks_unverified_rev1_draft_before_credentials(self) -> None:
         body = json.dumps(
-            {"order_id": "NP-1225", "revision": "rev1", "artifact_sha256": self.bad_sha}
+            {
+                "order_id": "NP-1225",
+                "revision": "rev1",
+                "artifact_sha256": self.bad_sha,
+                "receipt_id": "rcpt-rev1-fail",
+            }
         ).encode("utf-8")
         events = [
             self._preflight_event("POST", "/v1/drafts"),
@@ -122,7 +146,12 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
 
     def test_allows_verified_rev2_draft(self) -> None:
         body = json.dumps(
-            {"order_id": "NP-1225", "revision": "rev2", "artifact_sha256": self.good_sha}
+            {
+                "order_id": "NP-1225",
+                "revision": "rev2",
+                "artifact_sha256": self.good_sha,
+                "receipt_id": "rcpt-rev2-pass",
+            }
         ).encode("utf-8")
         events = [
             self._preflight_event("POST", "/v1/drafts"),
@@ -150,7 +179,12 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
             audit_log=guard.MiddlewareAuditLog(self.log_path),
         )
         body = json.dumps(
-            {"order_id": "NP-1225", "revision": "rev2", "artifact_sha256": self.good_sha}
+            {
+                "order_id": "NP-1225",
+                "revision": "rev2",
+                "artifact_sha256": self.good_sha,
+                "receipt_id": "rcpt-rev2-pass",
+            }
         ).encode("utf-8")
         events = [
             self._preflight_event("POST", "/v1/drafts"),
@@ -160,6 +194,29 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
         results = list(down_servicer.EvaluateHttpRequestHook(iter(events), _FakeRpcContext()))
         self.assertEqual(results[-1].WhichOneof("result"), "deny")
         self.assertEqual(results[-1].deny.diagnostics.reason_code, "verifier_unavailable")
+
+    def test_rejects_non_loopback_override_and_missing_metadata(self) -> None:
+        from google.protobuf import struct_pb2
+
+        bad_cfg = struct_pb2.Struct()
+        bad_cfg["registry_verify_url"] = "http://evil.example:18400"
+        val_resp = self.servicer.ValidateConfig(
+            sm_pb2.ValidateConfigRequest(config=bad_cfg), _FakeRpcContext()
+        )
+        self.assertFalse(val_resp.valid)
+
+        # Missing receipt_id fails closed before calling verifier.
+        body = json.dumps(
+            {"order_id": "NP-1225", "revision": "rev2", "artifact_sha256": self.good_sha}
+        ).encode("utf-8")
+        events = [
+            self._preflight_event("POST", "/v1/drafts"),
+            sm_pb2.HttpRequestHookEvent(begin=sm_pb2.HttpBegin()),
+            sm_pb2.HttpRequestHookEvent(whole_body=sm_pb2.HttpWholeBody(data=body)),
+        ]
+        results = list(self.servicer.EvaluateHttpRequestHook(iter(events), _FakeRpcContext()))
+        self.assertEqual(results[-1].WhichOneof("result"), "deny")
+        self.assertEqual(results[-1].deny.diagnostics.reason_code, "missing_draft_metadata")
 
 
 if __name__ == "__main__":

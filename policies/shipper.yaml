@@ -1,4 +1,4 @@
-# ProofForge Shipper Sandbox Policy (NVIDIA OpenShell v0.1.13)
+# ProofForge Shipper Sandbox Policy (NVIDIA OpenShell 0.1.12 / 0.1.13)
 #
 # Grants narrow L7 REST access solely to GET /v1/health and POST /v1/drafts on the
 # local Forge Release Registry—explicitly denying /v1/publish, /v1/receipts, and all

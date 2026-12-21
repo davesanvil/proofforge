@@ -1,4 +1,4 @@
-# ProofForge Workshop Maximum Security Boundary (NVIDIA OpenShell v0.1.13)
+# ProofForge Workshop Maximum Security Boundary (NVIDIA OpenShell 0.1.12 / 0.1.13)
 #
 # This policy defines the strict upper bound verified by `openshell-prover` across
 # the five SMT-checked domains: filesystem, network_l4, network_rest, process, and

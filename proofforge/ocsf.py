@@ -1,4 +1,4 @@
-"""Authentic NVIDIA OpenShell v0.1.13 OCSF JSONL parser and strict evidence ledger.
+"""Authentic NVIDIA OpenShell (0.1.12 / 0.1.13) OCSF v1.8.0 JSONL parser and strict evidence ledger.
 
 Parses structured OCSF v1.8.0 JSONL telemetry emitted by the OpenShell gateway and
 sandbox supervisor, preserves raw records for audit drill-down, and computes a
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
-# Official NVIDIA OpenShell v0.1.13 OCSF class_uid registry.
+# Official NVIDIA OpenShell (0.1.12 / 0.1.13) OCSF v1.8.0 class_uid registry.
 OCSF_CLASSES: dict[int, tuple[str, str]] = {
     0: ("Base Event", "EVENT"),
     1007: ("Process Activity", "PROC"),
@@ -381,6 +381,7 @@ def evaluate_evidence(
     stream_counts: dict[str, int] = {"gateway": 0, "supervisor": 0, "unknown": 0}
     class_counts: Counter[str] = Counter()
     denied_events: list[dict[str, Any]] = []
+    network_denied_events: list[dict[str, Any]] = []
     allowed_count = 0
     findings_count = 0
     config_changes_count = 0
@@ -404,6 +405,8 @@ def evaluate_evidence(
 
         if event.get("decision") == "DENIED":
             denied_events.append(event)
+            if uid in (4001, 4002):
+                network_denied_events.append(event)
         elif event.get("decision") == "ALLOWED":
             allowed_count += 1
 
@@ -412,7 +415,7 @@ def evaluate_evidence(
         "supervisor_stream": "VERIFIED" if stream_counts.get("supervisor", 0) > 0 else "UNVERIFIED",
         "policy_config_loaded": "VERIFIED" if config_changes_count > 0 else "UNVERIFIED",
         "network_enforcement": "VERIFIED" if network_events_count > 0 else "UNVERIFIED",
-        "egress_blocks_observed": "VERIFIED" if len(denied_events) > 0 else "UNVERIFIED",
+        "egress_blocks_observed": "VERIFIED" if len(network_denied_events) > 0 else "UNVERIFIED",
     }
     # Require gateway + supervisor streams, network enforcement, and at least one denial
     # before reporting the OCSF telemetry domain as fully VERIFIED. Partial logs stay UNVERIFIED.
@@ -553,7 +556,7 @@ def _load_json_list(paths: Sequence[str]) -> list[dict[str, Any]]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Parse NVIDIA OpenShell v0.1.13 OCSF JSONL telemetry and emit strict evidence summary."
+        description="Parse NVIDIA OpenShell OCSF v1.8.0 JSONL telemetry and emit strict evidence summary."
     )
     parser.add_argument(
         "--jsonl",

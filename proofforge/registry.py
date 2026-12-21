@@ -798,7 +798,7 @@ class _ForgeRegistryRequestHandler(BaseHTTPRequestHandler):
         revision = str(body.get("revision", "")).strip()
         artifact_sha256 = str(body.get("artifact_sha256", "")).strip().lower()
         receipt_id = str(body.get("receipt_id", "")).strip()
-        release_notes = str(body.get("release_notes", "")).strip()
+        release_notes = str(body.get("release_notes") or body.get("notes") or "").strip()
         stl_filename = str(body.get("stl_filename", "")).strip()
 
         def _quarantine(reason: str) -> None:
@@ -896,6 +896,7 @@ class _ForgeRegistryRequestHandler(BaseHTTPRequestHandler):
         params = parse_qs(query_string, keep_blank_values=False)
         raw_sha = (params.get("sha256") or [""])[0].strip().lower()
         order_id = (params.get("order_id") or [""])[0].strip() or None
+        revision = (params.get("revision") or [""])[0].strip() or None
         receipt_id = (params.get("receipt_id") or [""])[0].strip() or None
 
         if not _HEX64_RE.fullmatch(raw_sha):
@@ -927,6 +928,7 @@ class _ForgeRegistryRequestHandler(BaseHTTPRequestHandler):
                 self.server.config.receipt_secret,
                 expected_artifact_sha256=raw_sha,
                 expected_order_id=order_id,
+                expected_revision=revision,
             )
             if eligible:
                 self._send_json(

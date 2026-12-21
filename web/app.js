@@ -297,6 +297,7 @@
         sensorBoreMeasuredMm: sensorBoreMm,
         holeDiameterMm: nomHoleD,
         pinDiameterMm: pinD,
+        pinPitchMm: pinPitch,
         virtualFixtureStatus: virtualFixtureStatus,
         clearanceMarginMm: clearanceMargin,
         interferencePerSideMm: interferencePerSide,
@@ -844,12 +845,14 @@
 
     // 2. Machinist
     if (records.rev1.present && records.rev2.present) {
+      const p1Txt = records.rev1.measuredPitchMm !== null ? records.rev1.measuredPitchMm.toFixed(3) + " mm" : "Rev 1";
+      const p2Txt = records.rev2.measuredPitchMm !== null ? records.rev2.measuredPitchMm.toFixed(3) + " mm" : "Rev 2";
       setPipelineStage(
         "machinist",
         "is-pass",
         "✓",
         "REV 1 → REV 2 BUILT",
-        "Generated binary STL Rev 1 (64.800 mm drift) then regenerated Rev 2 (64.000 mm nominal) after rejection."
+        "Generated binary STL Rev 1 (" + p1Txt + ") then regenerated Rev 2 (" + p2Txt + ") after inspection rejection."
       );
     } else if (records.rev1.present || records.rev2.present) {
       const activeLabel = records.rev2.present ? records.rev2.label : records.rev1.label;
@@ -877,13 +880,21 @@
     const hasPass = receipts.some(function (r) {
       return r.verdict === "PASS";
     });
+    const r1FailDesc =
+      records.rev1.virtualFixtureStatus === "CLASH"
+        ? "Rev 1 Ghost Gauge clash"
+        : "Rev 1 dimensional tolerance failure";
+    const r2PassDesc =
+      records.rev2.virtualFixtureStatus === "FIT"
+        ? "Rev 2 nominal fit"
+        : "Rev 2 verified dimensions";
     if (hasFail && hasPass) {
       setPipelineStage(
         "inspector",
         "is-pass",
         "✓",
         "REV 1 FAIL · REV 2 PASS",
-        "Raw-binary STL metrology signed FAIL receipt on Rev 1 clash and PASS receipt on Rev 2 nominal fit."
+        "Raw-binary STL metrology signed FAIL receipt on " + r1FailDesc + " and PASS receipt on " + r2PassDesc + "."
       );
     } else if (hasPass) {
       setPipelineStage(
@@ -899,7 +910,10 @@
         "is-fail",
         "✕",
         "REV 1 REJECTED",
-        "Ghost Gauge interference caught on Rev 1; FAIL receipt signed and persisted."
+        (records.rev1.virtualFixtureStatus === "CLASH"
+          ? "Ghost Gauge interference caught on Rev 1"
+          : "Independent raw-binary STL metrology rejected Rev 1 (dimensional tolerance failure)") +
+          "; FAIL receipt signed and persisted."
       );
     } else {
       setPipelineStage(
@@ -1668,8 +1682,12 @@
       return;
     }
     const drafts = Array.isArray(state && state.drafts) ? state.drafts : [];
-    const pendingDraft = drafts.find(function (d) {
-      return d.status === "DRAFT_PENDING_HUMAN_APPROVAL";
+    const matchedRev2Draft = drafts.find(function (d) {
+      if (d.status !== "DRAFT_PENDING_HUMAN_APPROVAL") return false;
+      if (normalizeRevSlot(d.revision) !== "rev2") return false;
+      if (!r2.artifactSha || d.artifact_sha256 !== r2.artifactSha) return false;
+      if (r2.receiptId && d.receipt_id !== r2.receiptId) return false;
+      return true;
     });
     const r1Watertight =
       r1.watertight === true
@@ -1685,22 +1703,23 @@
       r2.clearanceMarginMm !== null
         ? "+" + r2.clearanceMarginMm.toFixed(3) + " mm radial clearance"
         : r2.virtualFixtureStatus;
-    const step5 = pendingDraft
-      ? "STEP 5/5 · Signed " +
-        r2.verdict +
-        " receipt bound to Rev 2 SHA-256 · Draft #" +
-        pendingDraft.draft_id +
-        " queued — human approval required to publish."
-      : "STEP 5/5 · Rev 2 verdict: " + r2.verdict + " · Awaiting verified draft queue.";
+    const pinDVal = typeof r1.pinDiameterMm === "number" && Number.isFinite(r1.pinDiameterMm) ? r1.pinDiameterMm : 4.0;
+    const pinPitchVal = typeof r1.pinPitchMm === "number" && Number.isFinite(r1.pinPitchMm) ? r1.pinPitchMm : 64.0;
+    const step5 =
+      matchedRev2Draft && r2.verdict === "PASS"
+        ? "STEP 5/5 · Signed PASS receipt bound to Rev 2 SHA-256 · Draft #" +
+          matchedRev2Draft.draft_id +
+          " queued — human approval required to publish."
+        : "STEP 5/5 · Rev 2 verdict: " + r2.verdict + " · Awaiting verified Rev 2 draft queue.";
 
     appState.viewer.setSequenceContext({
       ready: true,
       step1: "STEP 1/5 · Rev 1 mesh is " + r1Watertight + " — visually indistinguishable by eye.",
       step2:
         "STEP 2/5 · Settling into orthographic Ghost Gauge plan view — Ø" +
-        r1.pinDiameterMm.toFixed(2) +
+        pinDVal.toFixed(2) +
         " mm brass pins descend at ±" +
-        (r1.pinPitchMm * 0.5).toFixed(3) +
+        (pinPitchVal * 0.5).toFixed(3) +
         " mm.",
       step3:
         "STEP 3/5 · " +

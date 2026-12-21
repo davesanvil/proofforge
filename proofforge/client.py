@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
                 "artifact_sha256": args.sha,
                 "receipt_id": args.receipt,
                 "stl_filename": args.stl,
-                "notes": args.notes,
+                "release_notes": args.notes,
             },
         )
     else:

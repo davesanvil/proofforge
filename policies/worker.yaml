@@ -1,4 +1,4 @@
-# ProofForge Machinist / Builder Worker Policy (NVIDIA OpenShell v0.1.13)
+# ProofForge Machinist / Builder Worker Policy (NVIDIA OpenShell 0.1.12 / 0.1.13)
 #
 # Strict least-privilege subset of policies/boundary.yaml. The CAD worker can only
 # read immutable workshop specs in /etc/proofforge, write build outputs in /sandbox/work

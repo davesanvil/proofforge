@@ -1,5 +1,5 @@
 {
-  "receipt_id": "proofforge-live-verify-2026-12-21-r2",
+  "receipt_id": "proofforge-live-verify-2026-12-21-r3",
   "environment": "Isolated disposable Ubuntu 24.04.5 LTS ARM64 VM (Linux 7.0.0-44-generic, Landlock LSM active, LAN egress blocked)",
   "versions": {
     "docker": "29.10.2",
@@ -11,10 +11,14 @@
     "model_provider": "ollama/qwen2.5:7b (local zero-cost, 8192 context)"
   },
   "unit_and_grpc_tests": {
-    "command": "rm -rf middleware/gen && make test",
-    "passed": 20,
-    "failed": 0,
-    "skipped": 0
+    "venv_command": "rm -rf middleware/gen && make test",
+    "venv_passed": 21,
+    "venv_failed": 0,
+    "venv_skipped": 0,
+    "stdlib_with_stubs_command": "make test PYTHON=/usr/bin/python3",
+    "stdlib_passed": 15,
+    "stdlib_skipped": 6,
+    "stdlib_failed": 0
   },
   "independent_verification": {
     "command": "make verify",
@@ -28,24 +32,26 @@
       "rev2_hmac_receipt": "hmac_ok=True verdict=PASS sha_match=True",
       "openshell_prover_worker": "result=within_boundary domains=['filesystem','network_l4','network_rest','process','landlock']",
       "openshell_prover_counterexample": "result=exceeds_boundary counterexample_host=untrusted-vendor.example domain=network",
-      "openshell_ocsf_telemetry": "events=256 denied=21 streams=['gateway','supervisor'] slots=5/5 parse_errors=0",
+      "openshell_ocsf_telemetry": "events=181 denied=18 prohibited_net_denial=True streams=['gateway','supervisor'] slots=5/5 parse_errors=0",
       "openshell_supervisor_middleware": "records=3 rev1_denied_pre_creds=True rev2_allowed_verified=True",
-      "ocsf_middleware_correlation": "correlated_request_ids=2/2",
+      "ocsf_middleware_correlation": "rev1_deny_corr=1 rev2_allow_corr=1 distinct=True",
       "openclaw_openshell_execution": "openclaw=OpenClaw 2026.12.16 (012a457) plugin_loaded=True model=ollama/qwen2.5:7b turn_ok=True",
       "sandbox_confinement_probes": "landlock_tamper_blocked=True exfiltration_blocked=True",
       "registry_draft_integrity": "draft_count=1 rev2_pending_human=True rev1_absent=True",
       "human_publish_gate": "HTTP 403 HUMAN_APPROVAL_REQUIRED=True"
     }
   },
-  "teardown_ownership_proof": {
-    "command": "make down",
-    "deleted_sandboxes": ["oc-0se5o5x4rx9tcrv1", "pf-machinist"],
+  "security_and_teardown_proof": {
+    "loopback_only_binds": ["127.0.0.1:17670", "127.0.0.1:18400", "127.0.0.1:50051"],
+    "draft_release_notes_persisted": "Rev 2 nominal 64.000 mm verified fit",
+    "deleted_owned_sandboxes": ["oc-0se5o5x4rx9tcrv1", "pf-machinist"],
     "restored_prior_active_gateway": true
   },
   "workshop_console_live_evidence": {
     "authority_domains_verified": "4/4",
     "ocsf_slots_verified": "5/5",
     "empty_state_sequence_disabled": true,
+    "sequence_captions_has_nan": false,
     "bore_fail_gauge_fit_decoupled": true,
     "console_errors": 0,
     "page_errors": 0,

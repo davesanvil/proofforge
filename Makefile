@@ -9,7 +9,7 @@ help:
 	@echo ""
 	@echo "  make doctor   Check local prerequisites (Docker Engine, OpenShell, prover, OpenClaw, gRPC)"
 	@echo "  make protos   Compile OpenShell SupervisorMiddleware gRPC stubs into middleware/gen/"
-	@echo "  make test     Run automated tests (15 stdlib tests; 20/20 with middleware/requirements.txt)"
+	@echo "  make test     Run automated tests (15 stdlib tests; 21/21 with middleware/requirements.txt)"
 	@echo "  make demo     Run full live OpenClaw + NVIDIA OpenShell workflow & launch 3D console"
 	@echo "  make verify   Independently re-verify STLs, prover proofs, OCSF denials, middleware, and registry"
 	@echo "  make down     Stop and remove only ProofForge-owned sandboxes & processes, restoring gateway"

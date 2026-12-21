@@ -111,6 +111,19 @@ def check_all() -> dict:
             }
         )
 
+    # Check openshell-driver-docker (on PATH or /usr/libexec/openshell/).
+    driver_path = shutil.which("openshell-driver-docker")
+    if not driver_path and Path("/usr/libexec/openshell/openshell-driver-docker").is_file():
+        driver_path = "/usr/libexec/openshell/openshell-driver-docker"
+    checks.append(
+        {
+            "name": "openshell_docker_driver",
+            "required": True,
+            "status": "PASS" if driver_path else "MISSING",
+            "detail": driver_path or "openshell-driver-docker not found on PATH or /usr/libexec/openshell/",
+        }
+    )
+
     # Check active OpenShell gateway reachability (informational if not started yet).
     if shutil.which("openshell"):
         ok, line = _run(["openshell", "status"])
@@ -155,8 +168,14 @@ def check_all() -> dict:
             }
         )
 
+    stubs_ok = (ROOT / "middleware" / "gen" / "supervisor_middleware_pb2.py").is_file()
     grpc_ok = False
     grpc_detail = "missing (pip install -r middleware/requirements.txt or set PROOFFORGE_VENV_PYTHON)"
+    probe_expr = (
+        "import grpc, google.protobuf; print(grpc.__version__)"
+        if stubs_ok
+        else "import grpc, google.protobuf, grpc_tools.protoc; print(grpc.__version__)"
+    )
     for cand in [
         os.environ.get("PROOFFORGE_VENV_PYTHON", ""),
         str(Path.home() / "proofforge-venv" / "bin" / "python"),
@@ -165,10 +184,10 @@ def check_all() -> dict:
     ]:
         if not cand or not Path(cand).is_file():
             continue
-        ok_g, ver_g = _run([cand, "-c", "import grpc, google.protobuf; print(grpc.__version__)"])
+        ok_g, ver_g = _run([cand, "-c", probe_expr])
         if ok_g:
             grpc_ok = True
-            grpc_detail = f"grpcio {ver_g} ({cand})"
+            grpc_detail = f"grpcio {ver_g} ({cand})" + ("" if stubs_ok else " + grpc_tools.protoc")
             break
     checks.append(
         {
@@ -179,7 +198,6 @@ def check_all() -> dict:
         }
     )
 
-    stubs_ok = (ROOT / "middleware" / "gen" / "supervisor_middleware_pb2.py").is_file()
     checks.append(
         {
             "name": "middleware_grpc_stubs",
@@ -188,7 +206,7 @@ def check_all() -> dict:
             "detail": (
                 "middleware/gen/supervisor_middleware_pb2.py present"
                 if stubs_ok
-                else "run middleware/build_protos.sh (invoked automatically by make demo)"
+                else "run middleware/build_protos.sh (invoked automatically by make test / make demo)"
             ),
         }
     )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ProofForge fail-closed NVIDIA OpenShell v0.1.13 Supervisor Middleware.
+"""ProofForge fail-closed NVIDIA OpenShell (0.1.12 / 0.1.13) Supervisor Middleware.
 
 Implements `openshell.middleware.v1.SupervisorMiddleware` and
 `openshell.middleware.v1.HttpHooks` on a single gRPC endpoint running OUTSIDE
@@ -77,6 +77,18 @@ class MiddlewareAuditLog:
                     fh.write(line + "\n")
 
 
+def _is_loopback_http_url(raw_url: str) -> bool:
+    """Permit only http/https loopback URLs to prevent SSRF via middleware config overrides."""
+    try:
+        parsed = urllib.parse.urlparse(raw_url)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
 class DigestVerifierClient:
     """Queries the trusted local ProofForge Registry for verified STL digests."""
 
@@ -89,10 +101,19 @@ class DigestVerifierClient:
         *,
         artifact_sha256: str,
         order_id: str,
+        revision: str = "",
+        receipt_id: str = "",
         override_base_url: str | None = None,
     ) -> tuple[bool, dict]:
+        if override_base_url and not _is_loopback_http_url(override_base_url):
+            return False, {"error": "invalid_verifier_override_url"}
         base = (override_base_url or self._default_base_url).rstrip("/")
-        qs = urllib.parse.urlencode({"sha256": artifact_sha256, "order_id": order_id})
+        params: dict[str, str] = {"sha256": artifact_sha256, "order_id": order_id}
+        if revision:
+            params["revision"] = revision
+        if receipt_id:
+            params["receipt_id"] = receipt_id
+        qs = urllib.parse.urlencode(params)
         url = f"{base}/v1/internal/verify-digest?{qs}"
         req = urllib.request.Request(url, method="GET")
         try:
@@ -171,7 +192,7 @@ class ProofForgeGuardServicer(
         )
 
     def ValidateConfig(self, request, context):  # noqa: N802
-        # Accept empty config or optional registry_verify_url + protected_paths.
+        # Accept empty config or optional loopback registry_verify_url + protected_paths.
         cfg = request.config
         if cfg is not None:
             for key in cfg.fields:
@@ -179,6 +200,13 @@ class ProofForgeGuardServicer(
                     return sm_pb2.ValidateConfigResponse(
                         valid=False,
                         reason=f"unknown config key: {key}",
+                    )
+            if "registry_verify_url" in cfg.fields:
+                val = cfg.fields["registry_verify_url"].string_value.strip()
+                if val and not _is_loopback_http_url(val):
+                    return sm_pb2.ValidateConfigResponse(
+                        valid=False,
+                        reason="registry_verify_url must be an http/https loopback URL",
                     )
         return sm_pb2.ValidateConfigResponse(valid=True, reason="")
 
@@ -354,6 +382,7 @@ class ProofForgeGuardServicer(
                 artifact_sha = str(payload.get("artifact_sha256", "")).strip().lower()
                 order_id = str(payload.get("order_id", "")).strip()
                 revision = str(payload.get("revision", "")).strip()
+                claimed_receipt_id = str(payload.get("receipt_id", "")).strip()
 
                 if len(artifact_sha) != 64 or not all(c in "0123456789abcdef" for c in artifact_sha):
                     self._audit.record(
@@ -375,9 +404,32 @@ class ProofForgeGuardServicer(
                     )
                     return
 
+                if not order_id or not revision or not claimed_receipt_id:
+                    self._audit.record(
+                        {
+                            "decision": "DENY",
+                            "stage": "whole_body",
+                            "reason_code": "missing_draft_metadata",
+                            "sandbox_id": state["sandbox_id"],
+                            "sandbox_name": state["sandbox_name"],
+                            "request_id": state["request_id"],
+                            "order_id": order_id,
+                            "revision": revision,
+                            "artifact_sha256": artifact_sha,
+                        }
+                    )
+                    yield _deny_result(
+                        "missing_draft_metadata",
+                        "Draft payload must include non-empty order_id, revision, and receipt_id",
+                        metadata={"sandbox_id": state["sandbox_id"]},
+                    )
+                    return
+
                 verified, details = self._verifier.verify(
                     artifact_sha256=artifact_sha,
                     order_id=order_id,
+                    revision=revision,
+                    receipt_id=claimed_receipt_id,
                     override_base_url=state["override_url"],
                 )
 
@@ -479,8 +531,8 @@ def serve(bind: str, registry_url: str, audit_log_path: str | None) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="ProofForge OpenShell v0.1.13 Supervisor Middleware")
-    parser.add_argument("--bind", default="0.0.0.0:50051", help="gRPC listen address")
+    parser = argparse.ArgumentParser(description="ProofForge OpenShell Supervisor Middleware")
+    parser.add_argument("--bind", default="127.0.0.1:50051", help="gRPC loopback listen address")
     parser.add_argument(
         "--registry-url",
         default=os.environ.get("PROOFFORGE_REGISTRY_URL", "http://127.0.0.1:18400"),

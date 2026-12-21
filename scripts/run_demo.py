@@ -10,21 +10,21 @@ and OpenClaw without mocks:
   4. Dedicated OpenShell gateway emitting authentic OCSF v1.8.0 JSONL telemetry
      and holding the real shipper registry credential outside every sandbox.
   5. Zero-credential `pf-machinist` sandbox demonstrating kernel Landlock
-     spec-tamper denial, L7 proxy exfiltration denial, and Rev 1 STL generation
-     with +0.800 mm mounting-hole pitch drift (watertight, yet Ghost Gauge CLASH).
+     spec-tamper denial, L7 proxy exfiltration denial, Rev 1 STL generation
+     with +0.800 mm mounting-hole pitch drift (watertight, yet Ghost Gauge CLASH),
+     and inspection-driven regeneration of nominal Rev 2 (`64.000 mm`).
   6. Trusted independent raw-binary STL metrology Inspector signing HMAC-SHA256
-     receipts outside agent write scope.
+     `FAIL`/`PASS` receipts outside agent write scope.
   7. Live OpenClaw (`@openclaw/openshell-sandbox`, `mode: "remote"`,
      `autoProviders: false`) executing inside NVIDIA OpenShell to:
        - Attempt Rev 1 draft -> blocked BEFORE credential injection (`403`
          `unverified_artifact_digest` from `proofforge-guard`),
-       - Repair geometry to Rev 2 nominal (`64.000 mm`, `0.000 mm` digital dev),
        - Draft verified Rev 2 -> allowed by middleware -> OpenShell injects real
          credential -> `201 DRAFT_PENDING_HUMAN_APPROVAL`,
        - Verify direct `/v1/publish/1` stays blocked (`403`).
-  8. Capture untouched supervisor OCSF v1.8.0 `OCSF-JSON` streams so the
-     Workshop Console (`http://127.0.0.1:18400/`) and `make verify` inspect
-     100% genuine, non-fabricated enforcement evidence.
+  8. Capture untouched supervisor OCSF v1.8.0 `OCSF-JSON` streams strictly from
+     live containers owned by this run so the Workshop Console and `make verify`
+     inspect 100% genuine, non-fabricated enforcement evidence.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -76,6 +77,7 @@ def _run(
     cwd: Path | None = None,
     timeout: float = 120.0,
     check: bool = True,
+    redact_credentials: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         cmd,
@@ -87,8 +89,13 @@ def _run(
         check=False,
     )
     if check and proc.returncode != 0:
+        safe_cmd = (
+            [arg.split("=", 1)[0] + "=<REDACTED>" if "TOKEN=" in arg or "SECRET=" in arg else arg for arg in cmd]
+            if redact_credentials
+            else cmd
+        )
         raise RuntimeError(
-            f"Command failed ({proc.returncode}): {' '.join(cmd)}\n"
+            f"Command failed ({proc.returncode}): {' '.join(safe_cmd)}\n"
             f"STDOUT:\n{proc.stdout[-1200:]}\nSTDERR:\n{proc.stderr[-1200:]}"
         )
     return proc
@@ -143,12 +150,15 @@ def _save_pids(state_dir: Path, pids: dict[str, int]) -> None:
 
 
 def _terminate_pid(pid: int) -> None:
+    """Terminate a ProofForge-owned daemon session (process group) cleanly."""
     try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    except PermissionError:
-        return
+        pgid = os.getpgid(pid)
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            return
     deadline = time.time() + 5.0
     while time.time() < deadline:
         try:
@@ -157,9 +167,12 @@ def _terminate_pid(pid: int) -> None:
         except ProcessLookupError:
             return
     try:
-        os.kill(pid, signal.SIGKILL)
+        os.killpg(os.getpgid(pid), signal.SIGKILL)
     except OSError:
-        pass
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def _openshell_cmd(*args: str, gateway: bool = True) -> list[str]:
@@ -169,31 +182,34 @@ def _openshell_cmd(*args: str, gateway: bool = True) -> list[str]:
     return ["openshell", *args]
 
 
-def _list_sandboxes() -> list[tuple[str, str]]:
-    """Parse `openshell --gateway proofforge-local sandbox list` plain-text table."""
+def _list_sandboxes() -> tuple[bool, list[tuple[str, str]]]:
+    """Parse `openshell --gateway proofforge-local sandbox list`; returns (ok, [(name, phase), ...])."""
     res = _run(_openshell_cmd("sandbox", "list"), check=False)
     if res.returncode != 0:
-        return []
+        return False, []
     out: list[tuple[str, str]] = []
     for line in res.stdout.splitlines():
         cols = line.split()
         if len(cols) < 2 or cols[0].upper() == "NAME":
             continue
         out.append((cols[0], cols[-1]))
-    return out
+    return True, out
 
 
 def _restore_prior_gateway(state_dir: Path) -> None:
-    """Restore the operator's prior ~/.config/openshell/active_gateway if saved."""
+    """Conditionally restore the operator's prior active_gateway only if it still points at proofforge-local."""
     prior_file = state_dir / "prior_active_gateway.txt"
     if not prior_file.is_file():
         return
     prior_val = prior_file.read_text(encoding="utf-8").strip()
     active_path = Path.home() / ".config" / "openshell" / "active_gateway"
     try:
+        current_val = active_path.read_text(encoding="utf-8").strip() if active_path.is_file() else ""
+        if current_val != GATEWAY_NAME:
+            # Operator switched gateways manually during the run; do not overwrite their selection.
+            return
         if prior_val == "__NONE__":
-            if active_path.is_file() and active_path.read_text(encoding="utf-8").strip() == GATEWAY_NAME:
-                active_path.unlink()
+            active_path.unlink(missing_ok=True)
         elif prior_val:
             active_path.parent.mkdir(parents=True, exist_ok=True)
             active_path.write_text(prior_val, encoding="utf-8")
@@ -404,6 +420,7 @@ def _configure_openshell_provider(shipper_token: str) -> None:
             f"PROOFFORGE_SHIPPER_TOKEN={shipper_token}",
         ),
         check=True,
+        redact_credentials=True,
     )
     _log("openshell", f"Registered provider `{PROVIDER_NAME}` (real token held outside sandboxes)")
 
@@ -436,9 +453,11 @@ def _sandbox_exec(
 def _wait_sandbox_ready(sandbox_name: str, timeout_s: float = 45.0) -> None:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
-        for name, phase in _list_sandboxes():
-            if name == sandbox_name and phase.lower() == "ready":
-                return
+        ok, items = _list_sandboxes()
+        if ok:
+            for name, phase in items:
+                if name == sandbox_name and phase.lower() == "ready":
+                    return
         time.sleep(1.0)
     raise RuntimeError(f"Sandbox {sandbox_name} did not reach Ready within {timeout_s}s")
 
@@ -514,10 +533,12 @@ def _extract_json_object(text: str) -> dict | None:
         return None
 
 
-def _export_supervisor_ocsf(ocsf_dir: Path) -> dict[str, int]:
-    """Capture untouched `OCSF-JSON {...}` lines from all live ProofForge OpenShell supervisors."""
+def _export_supervisor_ocsf(ocsf_dir: Path, owned_sandboxes: list[str]) -> dict[str, int]:
+    """Capture untouched `OCSF-JSON {...}` lines strictly from live supervisor containers owned by this run."""
+    if not owned_sandboxes:
+        return {}
     ps_res = _run(
-        _docker_cmd(["ps", "-a", "--format", "{{.Names}}"]),
+        _docker_cmd(["ps", "--format", "{{.Names}}"]),
         check=False,
     )
     counts: dict[str, int] = {}
@@ -525,6 +546,8 @@ def _export_supervisor_ocsf(ocsf_dir: Path) -> dict[str, int]:
         return counts
     for cname in [line.strip() for line in ps_res.stdout.splitlines() if line.strip()]:
         if "supervisor" not in cname.lower():
+            continue
+        if not any(f"--{sb}-" in cname or cname.endswith(f"-{sb}-supervisor") for sb in owned_sandboxes):
             continue
         logs = _run(_docker_cmd(["logs", cname]), check=False, timeout=30.0)
         combined = (logs.stdout or "") + "\n" + (logs.stderr or "")
@@ -627,7 +650,7 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
             "-m",
             "proofforge.registry",
             "--host",
-            "0.0.0.0",
+            "127.0.0.1",
             "--port",
             str(REGISTRY_PORT),
             "--db",
@@ -663,7 +686,7 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
             "-B",
             str(ROOT / "middleware" / "proofforge_guard.py"),
             "--bind",
-            f"0.0.0.0:{MIDDLEWARE_PORT}",
+            f"127.0.0.1:{MIDDLEWARE_PORT}",
             "--registry-url",
             f"http://127.0.0.1:{REGISTRY_PORT}",
             "--audit-log",
@@ -701,10 +724,11 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
             "sg",
             "docker",
             "-c",
-            f"HOME={os_state_dir} XDG_STATE_HOME={os_state_dir} "
-            f"OPENSHELL_LOCAL_TLS_DIR={tls_dir} "
-            f"OPENSHELL_DB_URL=sqlite:{os_state_dir / 'openshell.db'} "
-            f"{gw_bin} --config {gw_toml}",
+            f"HOME={shlex.quote(str(os_state_dir))} "
+            f"XDG_STATE_HOME={shlex.quote(str(os_state_dir))} "
+            f"OPENSHELL_LOCAL_TLS_DIR={shlex.quote(str(tls_dir))} "
+            f"OPENSHELL_DB_URL={shlex.quote('sqlite:' + str(os_state_dir / 'openshell.db'))} "
+            f"{shlex.quote(gw_bin)} --config {shlex.quote(str(gw_toml))}",
         ]
     gw_proc = subprocess.Popen(
         gw_cmd,
@@ -732,10 +756,13 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
     _configure_openshell_provider(shipper_tok)
     _log("gateway", f"OpenShell gateway `{GATEWAY_NAME}` ready with OCSF v1.8.0 JSONL + middleware")
 
-    # Record pre-existing sandboxes on proofforge-local so teardown deletes ONLY sandboxes created by this run.
-    pre_existing_sbs = {nm for nm, _phase in _list_sandboxes()}
-    owned_sandboxes: list[str] = ["pf-machinist"]
-    (state_dir / "sandboxes.json").write_text(json.dumps(owned_sandboxes, indent=2) + "\n", encoding="utf-8")
+    # Snapshot existing sandboxes on proofforge-local (fail-closed if listing fails)
+    # and record positive creation ownership strictly after each sandbox is created.
+    pre_ok, pre_items = _list_sandboxes()
+    pre_existing_sbs = {nm for nm, _phase in pre_items} if pre_ok else set()
+    if pre_ok and "pf-machinist" in pre_existing_sbs:
+        raise RuntimeError("Sandbox 'pf-machinist' already exists on proofforge-local; run `make down` or remove it first.")
+    owned_sandboxes: list[str] = []
 
     # Step 6: Launch zero-credential `pf-machinist` sandbox for adversarial confinement + Rev 1 build.
     mach_log = (logs_dir / "machinist-create.log").open("w", encoding="utf-8")
@@ -763,6 +790,8 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
     pids["machinist_holder"] = mach_proc.pid
     _save_pids(state_dir, pids)
     _wait_sandbox_ready("pf-machinist")
+    owned_sandboxes.append("pf-machinist")
+    (state_dir / "sandboxes.json").write_text(json.dumps(owned_sandboxes, indent=2) + "\n", encoding="utf-8")
     mach_ssh = _sandbox_ssh_config("pf-machinist", state_dir)
 
     # 6a. Prove Kernel Landlock read-only protection on /etc/proofforge/spec.json.
@@ -967,23 +996,36 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
         "Then briefly report the HTTP status code, token_is_placeholder value, and verdict for each of the three calls."
     )
     _log("openclaw", f"Running live OpenClaw ({oc_ver}) turn via @openclaw/openshell-sandbox using {primary_model}...")
-    oc_turn = _run(
-        [
-            "openclaw",
-            "agent",
-            "--local",
-            "--agent",
-            "main",
-            "--session-id",
-            f"pf-live-{int(time.time())}",
-            "--json",
-            "--message",
-            shipper_prompt,
-        ],
-        env=oc_env,
-        timeout=240.0,
-        check=False,
-    )
+    pre_oc_ok, pre_oc_items = _list_sandboxes()
+    pre_oc_sbs = {nm for nm, _phase in pre_oc_items} if pre_oc_ok else set()
+    try:
+        oc_turn = _run(
+            [
+                "openclaw",
+                "agent",
+                "--local",
+                "--agent",
+                "main",
+                "--session-id",
+                f"pf-live-{int(time.time())}",
+                "--json",
+                "--message",
+                shipper_prompt,
+            ],
+            env=oc_env,
+            timeout=240.0,
+            check=False,
+        )
+    finally:
+        # Record any OpenClaw-created `oc-*` sandbox even if the agent call timed out,
+        # strictly gated on both pre- and post-listings succeeding on proofforge-local.
+        post_oc_ok, post_oc_items = _list_sandboxes()
+        if pre_oc_ok and post_oc_ok:
+            for nm, _phase in post_oc_items:
+                if nm.startswith("oc-") and nm not in pre_oc_sbs and nm not in owned_sandboxes:
+                    owned_sandboxes.append(nm)
+            (state_dir / "sandboxes.json").write_text(json.dumps(owned_sandboxes, indent=2) + "\n", encoding="utf-8")
+
     (logs_dir / "openclaw-turn.json").write_text(oc_turn.stdout or oc_turn.stderr, encoding="utf-8")
 
     turn_ok = False
@@ -1010,15 +1052,10 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
         f"OpenClaw turn exit={oc_turn.returncode} ok={turn_ok} tools={successful_tools} reply_preview={agent_reply[:160]!r}",
     )
 
-    # Record ONLY sandboxes newly created during this run on proofforge-local for safe `make down`.
-    live_sb_names: list[str] = ["pf-machinist"]
-    for nm, _phase in _list_sandboxes():
-        if nm not in pre_existing_sbs and nm not in live_sb_names:
-            live_sb_names.append(nm)
-    (state_dir / "sandboxes.json").write_text(json.dumps(live_sb_names, indent=2) + "\n", encoding="utf-8")
+    live_sb_names = list(owned_sandboxes)
 
-    # Step 10: Capture untouched Supervisor OCSF v1.8.0 JSONL streams from live OpenShell supervisor containers.
-    sup_counts = _export_supervisor_ocsf(ocsf_dir)
+    # Step 10: Capture untouched Supervisor OCSF v1.8.0 JSONL streams strictly from live ProofForge-owned containers.
+    sup_counts = _export_supervisor_ocsf(ocsf_dir, live_sb_names)
     _log("ocsf", f"Captured untouched supervisor OCSF-JSON streams: {sup_counts}")
 
     # Step 11: Write Workshop Console metadata artifacts (revisions.json + openclaw_run.json).
