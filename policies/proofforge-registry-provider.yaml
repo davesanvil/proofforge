@@ -1,0 +1,28 @@
+# ProofForge Local Release Registry — OpenShell Provider Profile
+# Import explicitly:
+#   openshell provider profile lint   -f policies/proofforge-registry-provider.yaml
+#   openshell provider profile import -f policies/proofforge-registry-provider.yaml
+id: proofforge-registry
+display_name: ProofForge Local Release Registry
+description: Endpoint-bound release-draft credential for ProofForge (substituted outside the sandbox after pre-credentials middleware verification)
+category: source_control
+credentials:
+  - name: shipper_token
+    description: ProofForge Shipper authentication token
+    env_vars: [PROOFFORGE_SHIPPER_TOKEN]
+    required: true
+    auth_style: header
+    header_name: x-proofforge-token
+discovery:
+  credentials: [shipper_token]
+endpoints:
+  - host: host.openshell.internal
+    port: 18400
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: { method: GET, path: /v1/health }
+      - allow: { method: POST, path: /v1/drafts }
+binaries:
+  - /usr/bin/curl
+  - /usr/bin/python3

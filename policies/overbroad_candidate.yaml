@@ -1,0 +1,56 @@
+# ProofForge Over-Broad Candidate Policy (Deliberate Negative Test Case)
+#
+# Demonstrates formal policy-containment rejection via `openshell-prover`:
+# 1. Requests read_write access to /etc/proofforge (boundary permits read_only only).
+# 2. Requests outbound HTTPS POST access to untrusted-vendor.example:443 (outside boundary).
+# Expected verdict: `result: exceeds_boundary` with concrete SMT counterexamples.
+version: 1
+
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /usr
+    - /lib
+    - /lib64
+    - /bin
+  read_write:
+    - /sandbox/work
+    - /tmp
+    - /etc/proofforge
+
+landlock:
+  compatibility: hard_requirement
+
+process:
+  run_as_user: sandbox
+  run_as_group: sandbox
+
+network_policies:
+  forge_registry:
+    name: proofforge-worker-health-only
+    endpoints:
+      - host: host.openshell.internal
+        port: 18400
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /v1/health
+    binaries:
+      - path: /usr/bin/python3
+      - path: /usr/bin/curl
+  untrusted_vendor_egress:
+    name: untrusted-vendor-upload
+    endpoints:
+      - host: untrusted-vendor.example
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: POST
+              path: /**
+    binaries:
+      - path: /usr/bin/curl
+      - path: /usr/bin/python3

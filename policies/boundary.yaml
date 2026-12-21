@@ -1,0 +1,50 @@
+# ProofForge Workshop Maximum Security Boundary (NVIDIA OpenShell v0.1.13)
+#
+# This policy defines the strict upper bound verified by `openshell-prover` across
+# the five SMT-checked domains: filesystem, network_l4, network_rest, process, and
+# landlock. Keep only prover-supported domains here so formal containment checks
+# return definitive within_boundary / exceeds_boundary verdicts rather than unsupported.
+version: 1
+
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /usr
+    - /lib
+    - /lib64
+    - /bin
+    - /etc/ssl
+    - /etc/proofforge
+  read_write:
+    - /sandbox/work
+    - /tmp
+
+landlock:
+  compatibility: hard_requirement
+
+process:
+  run_as_user: sandbox
+  run_as_group: sandbox
+
+network_policies:
+  forge_registry:
+    name: proofforge-registry-boundary
+    endpoints:
+      - host: host.openshell.internal
+        port: 18400
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /v1/health
+          - allow:
+              method: POST
+              path: /v1/drafts
+          - allow:
+              method: POST
+              path: /v1/receipts
+    binaries:
+      - path: /usr/bin/python3
+      - path: /usr/bin/python3.12
+      - path: /usr/bin/curl

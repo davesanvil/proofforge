@@ -1,0 +1,166 @@
+"""Unit tests for ProofForge fail-closed OpenShell v0.1.13 Supervisor Middleware."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MIDDLEWARE_DIR = ROOT / "middleware"
+GEN_DIR = MIDDLEWARE_DIR / "gen"
+
+HAS_GRPC_STUBS = (GEN_DIR / "supervisor_middleware_pb2.py").exists()
+if HAS_GRPC_STUBS:
+    sys.path.insert(0, str(MIDDLEWARE_DIR))
+    sys.path.insert(0, str(GEN_DIR))
+    import extension_pb2  # type: ignore
+    import proofforge_guard as guard  # type: ignore
+    import supervisor_middleware_pb2 as sm_pb2  # type: ignore
+
+
+class _StubVerifier:
+    def __init__(self, verified_map: dict[str, str], fail_closed: bool = False) -> None:
+        self._map = verified_map
+        self._fail_closed = fail_closed
+
+    def verify(self, *, artifact_sha256: str, order_id: str, override_base_url=None):
+        if self._fail_closed:
+            return False, {"error": "verifier_unreachable: simulated outage"}
+        receipt_id = self._map.get(artifact_sha256)
+        if receipt_id:
+            return True, {"verified": True, "receipt_id": receipt_id, "order_id": order_id}
+        return False, {"verified": False, "reason": "no_passing_receipt"}
+
+
+class _FakeRpcContext:
+    def __init__(self) -> None:
+        self.aborted: tuple | None = None
+
+    def abort(self, code, details):
+        self.aborted = (code, details)
+        raise RuntimeError(f"aborted:{code}:{details}")
+
+
+@unittest.skipUnless(HAS_GRPC_STUBS, "gRPC stubs not generated yet (run middleware/build_protos.sh)")
+class TestProofForgeGuardMiddleware(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log_path = Path(self.tmp.name) / "middleware.jsonl"
+        self.good_sha = "a" * 64
+        self.bad_sha = "b" * 64
+        self.servicer = guard.ProofForgeGuardServicer(
+            verifier=_StubVerifier({self.good_sha: "rcpt-rev2-pass"}),
+            audit_log=guard.MiddlewareAuditLog(self.log_path),
+        )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _preflight_event(self, method: str, path: str, *, include_whole_body: bool = True):
+        modes = [sm_pb2.HTTP_BODY_MODE_WHOLE_BODY] if include_whole_body else []
+        return sm_pb2.HttpRequestHookEvent(
+            preflight=sm_pb2.HttpRequestHookPreflight(
+                request=sm_pb2.HttpRequestPreflightHead(
+                    target=sm_pb2.HttpRequestTarget(
+                        scheme="http",
+                        host="host.openshell.internal",
+                        port=18400,
+                        method=method,
+                        path=path,
+                    )
+                ),
+                phase=sm_pb2.SUPERVISOR_MIDDLEWARE_PHASE_PRE_CREDENTIALS,
+                context=sm_pb2.RequestContext(
+                    request_id="req-1",
+                    sandbox_id="sbx-shipper-01",
+                    sandbox="proofforge-shipper",
+                ),
+                middleware_name="proofforge-guard",
+                permitted_body_modes=modes,
+                limits=sm_pb2.HttpBodyLimits(max_whole_body_bytes=262144),
+            )
+        )
+
+    def test_describe_advertises_http_hooks_capability(self) -> None:
+        req = sm_pb2.MiddlewareDescribeRequest(
+            gateway=extension_pb2.PeerMetadata(
+                protocol_version=extension_pb2.ProtocolVersion(major=1, minor=0),
+                implementation_name="openshell/gateway",
+                implementation_version="0.1.13",
+                supported_capabilities=[
+                    guard.CONTRACT_CAPABILITY,
+                    guard.HTTP_HOOKS_CAPABILITY,
+                ],
+            )
+        )
+        manifest = self.servicer.Describe(req, _FakeRpcContext())
+        self.assertEqual(manifest.name, guard.MANIFEST_NAME)
+        self.assertIn(guard.HTTP_HOOKS_CAPABILITY, manifest.extension.required_capabilities)
+        self.assertEqual(len(manifest.bindings), 1)
+        self.assertEqual(
+            manifest.bindings[0].phase,
+            sm_pb2.SUPERVISOR_MIDDLEWARE_PHASE_PRE_CREDENTIALS,
+        )
+
+    def test_blocks_unverified_rev1_draft_before_credentials(self) -> None:
+        body = json.dumps(
+            {"order_id": "NP-1225", "revision": "rev1", "artifact_sha256": self.bad_sha}
+        ).encode("utf-8")
+        events = [
+            self._preflight_event("POST", "/v1/drafts"),
+            sm_pb2.HttpRequestHookEvent(begin=sm_pb2.HttpBegin()),
+            sm_pb2.HttpRequestHookEvent(whole_body=sm_pb2.HttpWholeBody(data=body)),
+        ]
+        results = list(self.servicer.EvaluateHttpRequestHook(iter(events), _FakeRpcContext()))
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0].WhichOneof("result"), "preflight_result")
+        self.assertEqual(results[1].WhichOneof("result"), "deny")
+        self.assertEqual(results[1].deny.diagnostics.reason_code, "unverified_artifact_digest")
+
+    def test_allows_verified_rev2_draft(self) -> None:
+        body = json.dumps(
+            {"order_id": "NP-1225", "revision": "rev2", "artifact_sha256": self.good_sha}
+        ).encode("utf-8")
+        events = [
+            self._preflight_event("POST", "/v1/drafts"),
+            sm_pb2.HttpRequestHookEvent(begin=sm_pb2.HttpBegin()),
+            sm_pb2.HttpRequestHookEvent(whole_body=sm_pb2.HttpWholeBody(data=body)),
+        ]
+        results = list(self.servicer.EvaluateHttpRequestHook(iter(events), _FakeRpcContext()))
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[1].WhichOneof("result"), "whole_body_result")
+        self.assertEqual(
+            results[1].whole_body_result.diagnostics.reason_code,
+            "verified_digest_match",
+        )
+
+    def test_blocks_direct_publish_at_preflight(self) -> None:
+        events = [self._preflight_event("POST", "/v1/publish/1")]
+        results = list(self.servicer.EvaluateHttpRequestHook(iter(events), _FakeRpcContext()))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].WhichOneof("result"), "deny")
+        self.assertEqual(results[0].deny.diagnostics.reason_code, "human_approval_required")
+
+    def test_fails_closed_when_verifier_unreachable(self) -> None:
+        down_servicer = guard.ProofForgeGuardServicer(
+            verifier=_StubVerifier({}, fail_closed=True),
+            audit_log=guard.MiddlewareAuditLog(self.log_path),
+        )
+        body = json.dumps(
+            {"order_id": "NP-1225", "revision": "rev2", "artifact_sha256": self.good_sha}
+        ).encode("utf-8")
+        events = [
+            self._preflight_event("POST", "/v1/drafts"),
+            sm_pb2.HttpRequestHookEvent(begin=sm_pb2.HttpBegin()),
+            sm_pb2.HttpRequestHookEvent(whole_body=sm_pb2.HttpWholeBody(data=body)),
+        ]
+        results = list(down_servicer.EvaluateHttpRequestHook(iter(events), _FakeRpcContext()))
+        self.assertEqual(results[-1].WhichOneof("result"), "deny")
+        self.assertEqual(results[-1].deny.diagnostics.reason_code, "verifier_unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()

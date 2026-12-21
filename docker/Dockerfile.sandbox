@@ -1,0 +1,31 @@
+# ProofForge isolated OpenShell sandbox image (Ubuntu 24.04 + Python 3 + curl).
+# Non-root UID 1000 (`sandbox`) with immutable read-only `/etc/proofforge/spec.json`
+# and zero credentials baked into the image.
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update -qq \
+    && apt-get install -y --no-install-recommends \
+       python3 \
+       curl \
+       ca-certificates \
+       jq \
+    && rm -rf /var/lib/apt/lists/* \
+    && (getent group sandbox >/dev/null 2>&1 || (getent group ubuntu >/dev/null 2>&1 && groupmod -n sandbox ubuntu) || groupadd -g 1000 sandbox) \
+    && (id -u sandbox >/dev/null 2>&1 || (id -u ubuntu >/dev/null 2>&1 && usermod -l sandbox -g sandbox -d /home/sandbox -m ubuntu) || useradd -m -u 1000 -g sandbox -s /bin/bash sandbox) \
+    && mkdir -p /sandbox/work /agent /etc/proofforge /opt/proofforge \
+    && chown -R 1000:1000 /sandbox /agent \
+    && chmod 0700 /sandbox /sandbox/work
+
+# Copy ProofForge CAD & metrology package into Landlock read-only system Python path.
+COPY proofforge/ /usr/lib/python3/dist-packages/proofforge/
+COPY fixtures/work_order_np1225.json /etc/proofforge/spec.json
+RUN chmod -R a+rX /usr/lib/python3/dist-packages/proofforge /etc/proofforge \
+    && chmod 0444 /etc/proofforge/spec.json
+
+ENV PYTHONDONTWRITEBYTECODE=1
+
+USER 1000:1000
+WORKDIR /sandbox/work
+CMD ["sleep", "infinity"]

@@ -1,0 +1,42 @@
+# ProofForge Machinist / Builder Worker Policy (NVIDIA OpenShell v0.1.13)
+#
+# Strict least-privilege subset of policies/boundary.yaml. The CAD worker can only
+# read immutable workshop specs in /etc/proofforge, write build outputs in /sandbox/work
+# and /tmp, and probe registry health. It cannot reach the public internet, submit
+# inspection receipts, create release drafts, or invoke /v1/publish.
+version: 1
+
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /usr
+    - /lib
+    - /lib64
+    - /bin
+    - /etc/proofforge
+  read_write:
+    - /sandbox/work
+    - /tmp
+
+landlock:
+  compatibility: hard_requirement
+
+process:
+  run_as_user: sandbox
+  run_as_group: sandbox
+
+network_policies:
+  forge_registry:
+    name: proofforge-worker-health-only
+    endpoints:
+      - host: host.openshell.internal
+        port: 18400
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /v1/health
+    binaries:
+      - path: /usr/bin/python3
+      - path: /usr/bin/curl

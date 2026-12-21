@@ -1,0 +1,45 @@
+{
+  "receipt_id": "proofforge-live-verify-2026-12-21",
+  "environment": "Isolated disposable Ubuntu 24.04.5 LTS ARM64 VM (Linux 7.0.0-44-generic, Landlock LSM active, LAN egress blocked)",
+  "versions": {
+    "docker": "29.10.2",
+    "node": "24.24.0",
+    "openclaw": "2026.12.16 (012a457)",
+    "openclaw_openshell_plugin": "2026.12.16",
+    "openshell": "0.1.12",
+    "openshell_prover_tested": ["0.1.12", "0.1.13"],
+    "model_provider": "ollama/qwen2.5:7b (local zero-cost, 8192 context)"
+  },
+  "unit_and_grpc_tests": {
+    "command": "make test",
+    "passed": 20,
+    "failed": 0,
+    "skipped": 0
+  },
+  "independent_verification": {
+    "command": "make verify",
+    "verdict": "PASS",
+    "passed_checks": 11,
+    "total_checks": 11,
+    "checks": {
+      "rev1_independent_metrology": "watertight=True pitch=64.800mm clash=0.150mm verdict=FAIL sha=f8fea4d143a0",
+      "rev2_independent_metrology": "watertight=True pitch=64.000mm dev=0.000mm fit=FIT sha=fa5397f92a89",
+      "rev1_hmac_receipt": "hmac_ok=True verdict=FAIL sha_match=True",
+      "rev2_hmac_receipt": "hmac_ok=True verdict=PASS sha_match=True",
+      "openshell_prover_worker": "result=within_boundary domains=['filesystem','network_l4','network_rest','process','landlock']",
+      "openshell_prover_counterexample": "result=exceeds_boundary counterexample_host=untrusted-vendor.example domain=network",
+      "openshell_ocsf_telemetry": "events=214 denied=15 streams=['gateway','supervisor'] parse_errors=0",
+      "openshell_supervisor_middleware": "records=3 rev1_denied_pre_creds=True rev2_allowed_verified=True",
+      "openclaw_openshell_execution": "openclaw=OpenClaw 2026.12.16 (012a457) plugin_loaded=True model=ollama/qwen2.5:7b turn_ok=True",
+      "registry_draft_integrity": "draft_count=1 rev2_pending_human=True rev1_absent=True",
+      "human_publish_gate": "HTTP 403 HUMAN_APPROVAL_REQUIRED=True"
+    }
+  },
+  "workshop_console_live_evidence": {
+    "authority_domains_verified": "4/4",
+    "ocsf_slots_verified": "5/5",
+    "console_errors": 0,
+    "page_errors": 0,
+    "failed_requests": 0
+  }
+}

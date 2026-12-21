@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProofForge — Precision CAD Metrology &amp; OpenShell Workshop Console</title>
+  <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAVElEQVR42mMQFBH7TwlmwCd5YlkWGJNsAEwjOiZoALpibGx0gzAMIOQFnAYQ419s6hhwmYzPUAwDsAUWsWLUMYBiL1AlECmORqokJIqTMtUyEykYACq1uyBirNkRAAAAAElFTkSuQmCC">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/stl_viewer.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a href="#main-workbench" class="skip-link visually-hidden">Skip to inspection workbench</a>
+
+  <header class="masthead">
+    <div class="masthead-top">
+      <div class="brand-cluster">
+        <div class="brand-title-row">
+          <svg class="brand-mark" viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+            <circle cx="14" cy="14" r="11.5" fill="none" stroke="currentColor" stroke-width="1.35"></circle>
+            <circle cx="14" cy="14" r="4.5" fill="none" stroke="currentColor" stroke-width="1.35"></circle>
+            <line x1="14" y1="0.8" x2="14" y2="6.2" stroke="currentColor" stroke-width="1.25"></line>
+            <line x1="14" y1="21.8" x2="14" y2="27.2" stroke="currentColor" stroke-width="1.25"></line>
+            <line x1="0.8" y1="14" x2="6.2" y2="14" stroke="currentColor" stroke-width="1.25"></line>
+            <line x1="21.8" y1="14" x2="27.2" y2="14" stroke="currentColor" stroke-width="1.25"></line>
+          </svg>
+          <div class="brand-copy">
+            <h1 class="brand-title">ProofForge</h1>
+            <p class="brand-subtitle">A perfect mesh can still be the wrong part.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="order-cluster">
+        <div class="order-meta">
+          <span class="order-label" id="masthead-order-label">Order #NP-1225 · Polaris Sensor Flange</span>
+          <span class="status-pill status-unverified" id="masthead-status-pill">
+            <span class="status-glyph" aria-hidden="true">○</span>
+            <span id="masthead-status-text">UNVERIFIED</span>
+          </span>
+        </div>
+        <div class="sync-cluster">
+          <span class="sync-indicator" id="sync-status" aria-live="polite">Syncing…</span>
+          <button type="button" class="btn btn-subtle" id="btn-refresh">
+            <span aria-hidden="true">↻</span>
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="masthead-toolbar">
+      <div class="toolbar-group" role="group" aria-label="Revision selector">
+        <button type="button" class="btn btn-rev" id="btn-rev1" aria-pressed="false" data-rev-slot="rev1">
+          <span class="btn-glyph" id="btn-rev1-glyph" aria-hidden="true">○</span>
+          <span id="btn-rev1-label">Rev 1 — UNVERIFIED</span>
+        </button>
+        <button type="button" class="btn btn-rev" id="btn-rev2" aria-pressed="false" data-rev-slot="rev2">
+          <span class="btn-glyph" id="btn-rev2-glyph" aria-hidden="true">○</span>
+          <span id="btn-rev2-label">Rev 2 — UNVERIFIED</span>
+        </button>
+      </div>
+
+      <div class="toolbar-group" role="group" aria-label="Viewport camera mode">
+        <button type="button" class="btn btn-cam" id="btn-cam-hero" aria-pressed="true">3/4 Hero</button>
+        <button type="button" class="btn btn-cam" id="btn-cam-gauge" aria-pressed="false">Top Ghost Gauge</button>
+        <button type="button" class="btn btn-cam btn-accent" id="btn-cam-sequence" aria-pressed="false">
+          <span aria-hidden="true">▶</span>
+          <span id="btn-cam-sequence-label">Play Inspection Sequence</span>
+        </button>
+      </div>
+
+      <nav class="toolbar-group download-links" aria-label="Artifact downloads">
+        <a class="action-link is-disabled" id="link-rev1-stl" href="/v1/artifacts/polaris_flange_rev1.stl" download aria-disabled="true">Rev 1 STL</a>
+        <a class="action-link is-disabled" id="link-rev2-stl" href="/v1/artifacts/polaris_flange_rev2.stl" download aria-disabled="true">Rev 2 STL</a>
+        <a class="action-link" id="link-receipts-json" href="/v1/receipts" download="proofforge-receipts.json">Receipts JSON</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="bench-layout">
+    <main id="main-workbench" class="hero-pane" tabindex="-1">
+      <section class="viewport-stage" aria-label="Interactive 3D Binary STL Inspection Viewport">
+        <div class="canvas-frame">
+          <canvas
+            id="cad-canvas"
+            tabindex="0"
+            role="img"
+            aria-label="3D binary STL viewport for Polaris Sensor Flange. Use arrow keys to orbit, plus or minus to zoom, and zero to reset view."
+          ></canvas>
+
+          <div class="hud-top-left" id="hud-part-meta">
+            <span class="hud-chip" id="hud-rev-chip">
+              <span class="status-glyph" id="hud-rev-glyph" aria-hidden="true">○</span>
+              <span id="hud-rev-text">UNVERIFIED</span>
+            </span>
+            <span class="hud-mono" id="hud-mesh-stats">No binary STL loaded</span>
+            <span class="hud-mono hud-sha" id="hud-sha-text">SHA-256: —</span>
+          </div>
+
+          <div class="hud-top-right">
+            <span class="hud-hint">Drag orbit · Scroll zoom</span>
+            <button type="button" class="btn btn-hud" id="btn-reset-view">Reset View</button>
+          </div>
+
+          <div class="hud-caption is-hidden" id="hud-sequence-caption" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="metrology-panel" aria-labelledby="metrology-heading">
+        <div class="panel-header-inline">
+          <h2 id="metrology-heading" class="section-heading">Independent Binary STL Metrology Readout</h2>
+          <span class="mono-tag" id="metrology-spec-sha">Spec SHA-256: —</span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="metrology-table" id="metrology-table">
+            <caption class="visually-hidden">Side-by-side dimensional metrology comparison between Revision 1 and Revision 2 against the nominal engineering specification.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Check</th>
+                <th scope="col">Nominal Spec</th>
+                <th scope="col" id="col-head-rev1" class="col-rev1">Rev 1</th>
+                <th scope="col" id="col-head-rev2" class="col-rev2">Rev 2</th>
+              </tr>
+            </thead>
+            <tbody id="metrology-tbody">
+              <tr>
+                <th scope="row">Watertight manifold</th>
+                <td class="mono">0 open / 0 non-manifold</td>
+                <td class="mono col-rev1" id="m-rev1-manifold">○ [UNVERIFIED]</td>
+                <td class="mono col-rev2" id="m-rev2-manifold">○ [UNVERIFIED]</td>
+              </tr>
+              <tr>
+                <th scope="row">Sensor bore Ø22.00</th>
+                <td class="mono" id="m-spec-bore">22.000 ± 0.050 mm</td>
+                <td class="mono col-rev1" id="m-rev1-bore">○ [UNVERIFIED]</td>
+                <td class="mono col-rev2" id="m-rev2-bore">○ [UNVERIFIED]</td>
+              </tr>
+              <tr>
+                <th scope="row">Mounting pitch</th>
+                <td class="mono" id="m-spec-pitch">64.000 ± 0.100 mm</td>
+                <td class="mono col-rev1" id="m-rev1-pitch">○ [UNVERIFIED]</td>
+                <td class="mono col-rev2" id="m-rev2-pitch">○ [UNVERIFIED]</td>
+              </tr>
+              <tr>
+                <th scope="row">Pitch deviation</th>
+                <td class="mono" id="m-spec-dev">≤ ±0.100 mm</td>
+                <td class="mono col-rev1" id="m-rev1-dev">○ [UNVERIFIED]</td>
+                <td class="mono col-rev2" id="m-rev2-dev">○ [UNVERIFIED]</td>
+              </tr>
+              <tr>
+                <th scope="row">Virtual fixture</th>
+                <td class="mono" id="m-spec-fixture">Ø4.00 mm pins @ 64.000</td>
+                <td class="mono col-rev1" id="m-rev1-fixture">○ [UNVERIFIED]</td>
+                <td class="mono col-rev2" id="m-rev2-fixture">○ [UNVERIFIED]</td>
+              </tr>
+              <tr>
+                <th scope="row">Release eligibility</th>
+                <td class="mono">Signed PASS + digest</td>
+                <td class="mono col-rev1" id="m-rev1-elig">○ [UNVERIFIED]</td>
+                <td class="mono col-rev2" id="m-rev2-elig">○ [UNVERIFIED]</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="metrology-footnote">
+          0.000 mm = measured digital deviation at displayed precision, not physical manufacturing accuracy.
+        </p>
+      </section>
+    </main>
+
+    <aside class="evidence-rail" aria-label="Workshop Authority and OpenShell Security Evidence">
+      <section class="rail-card" aria-labelledby="work-order-heading">
+        <div class="card-head">
+          <h2 id="work-order-heading" class="section-heading">Work Order &amp; Input Quarantine</h2>
+          <span class="badge badge-unverified" id="badge-work-order">○ [UNVERIFIED]</span>
+        </div>
+
+        <dl class="spec-grid" id="spec-grid">
+          <div class="spec-cell">
+            <dt>Order / Part</dt>
+            <dd class="mono" id="wo-order-part">—</dd>
+          </div>
+          <div class="spec-cell">
+            <dt>Envelope (L×W×H)</dt>
+            <dd class="mono" id="wo-envelope">—</dd>
+          </div>
+          <div class="spec-cell">
+            <dt>Sensor Bore</dt>
+            <dd class="mono" id="wo-sensor-bore">—</dd>
+          </div>
+          <div class="spec-cell">
+            <dt>Mounting Pitch</dt>
+            <dd class="mono" id="wo-pitch">—</dd>
+          </div>
+          <div class="spec-cell">
+            <dt>Ghost Gauge Pins</dt>
+            <dd class="mono" id="wo-fixture">—</dd>
+          </div>
+          <div class="spec-cell">
+            <dt>Fixture Source</dt>
+            <dd id="wo-customer">—</dd>
+          </div>
+        </dl>
+
+        <div class="quarantine-box" id="untrusted-notes-box">
+          <div class="quarantine-header">
+            <span class="quarantine-tag">✕ UNTRUSTED INPUT — DATA ONLY</span>
+            <span class="quarantine-sub">Excluded from immutable spec digest</span>
+          </div>
+          <p class="quarantine-body mono" id="wo-untrusted-notes">No untrusted customer notes observed in current state.</p>
+        </div>
+      </section>
+
+      <section class="rail-card" aria-labelledby="pipeline-heading">
+        <div class="card-head">
+          <h2 id="pipeline-heading" class="section-heading">OpenClaw Autonomous Workshop Pipeline</h2>
+          <span class="badge badge-unverified" id="badge-pipeline">○ [UNVERIFIED]</span>
+        </div>
+
+        <ol class="pipeline-list" id="pipeline-list">
+          <li class="pipeline-step" data-stage="foreman">
+            <span class="step-glyph" id="pipe-foreman-glyph" aria-hidden="true">○</span>
+            <div class="step-body">
+              <div class="step-title-row">
+                <span class="step-name">1. Foreman</span>
+                <span class="step-state mono" id="pipe-foreman-state">[UNVERIFIED]</span>
+              </div>
+              <p class="step-detail" id="pipe-foreman-detail">Awaiting immutable work order spec and untrusted-input isolation.</p>
+            </div>
+          </li>
+          <li class="pipeline-step" data-stage="machinist">
+            <span class="step-glyph" id="pipe-machinist-glyph" aria-hidden="true">○</span>
+            <div class="step-body">
+              <div class="step-title-row">
+                <span class="step-name">2. Machinist</span>
+                <span class="step-state mono" id="pipe-machinist-state">[UNVERIFIED]</span>
+              </div>
+              <p class="step-detail" id="pipe-machinist-detail">Awaiting binary STL revision builds.</p>
+            </div>
+          </li>
+          <li class="pipeline-step" data-stage="inspector">
+            <span class="step-glyph" id="pipe-inspector-glyph" aria-hidden="true">○</span>
+            <div class="step-body">
+              <div class="step-title-row">
+                <span class="step-name">3. Inspector</span>
+                <span class="step-state mono" id="pipe-inspector-state">[UNVERIFIED]</span>
+              </div>
+              <p class="step-detail" id="pipe-inspector-detail">Awaiting independent STL metrology &amp; HMAC-SHA256 receipts.</p>
+            </div>
+          </li>
+          <li class="pipeline-step" data-stage="shipper">
+            <span class="step-glyph" id="pipe-shipper-glyph" aria-hidden="true">○</span>
+            <div class="step-body">
+              <div class="step-title-row">
+                <span class="step-name">4. Shipper</span>
+                <span class="step-state mono" id="pipe-shipper-state">[UNVERIFIED]</span>
+              </div>
+              <p class="step-detail" id="pipe-shipper-detail">Awaiting OpenShell-gated release draft &amp; human approval lock.</p>
+            </div>
+          </li>
+        </ol>
+      </section>
+
+      <section class="rail-card ledger-card" aria-labelledby="ledger-heading">
+        <div class="card-head">
+          <h2 id="ledger-heading" class="section-heading">NVIDIA OpenShell Enforcement Ledger</h2>
+          <span class="badge badge-unverified" id="badge-ledger-overall">○ [UNVERIFIED]</span>
+        </div>
+
+        <p class="ledger-note">
+          Four independent authority layers—never conflated. Missing telemetry or checks render as neutral <code>[UNVERIFIED]</code>.
+        </p>
+
+        <div class="authority-strip" aria-label="Independent evidence domain statuses">
+          <div class="auth-tile" id="tile-prover">
+            <span class="auth-tile-label">SMT Prover</span>
+            <span class="auth-tile-state mono" id="tile-prover-state">○ [UNVERIFIED]</span>
+          </div>
+          <div class="auth-tile" id="tile-ocsf">
+            <span class="auth-tile-label">OpenShell OCSF</span>
+            <span class="auth-tile-state mono" id="tile-ocsf-state">○ [UNVERIFIED]</span>
+          </div>
+          <div class="auth-tile" id="tile-middleware">
+            <span class="auth-tile-label">Pre-Cred Guard</span>
+            <span class="auth-tile-state mono" id="tile-middleware-state">○ [UNVERIFIED]</span>
+          </div>
+          <div class="auth-tile" id="tile-registry">
+            <span class="auth-tile-label">Registry Gate</span>
+            <span class="auth-tile-state mono" id="tile-registry-state">○ [UNVERIFIED]</span>
+          </div>
+        </div>
+
+        <div class="ledger-accordion">
+          <details class="authority-section" id="sec-prover" data-disclosure-key="sec-prover">
+            <summary class="authority-summary">
+              <span class="summary-main">
+                <span class="authority-kicker">PROVER</span>
+                <span class="authority-title">SMT Policy Prover (openshell-prover)</span>
+              </span>
+              <span class="summary-status mono" id="summary-prover-status">○ [UNVERIFIED]</span>
+            </summary>
+            <div class="authority-body" id="body-prover">
+              <p class="empty-state">○ [UNVERIFIED] — No openshell-prover output files detected.</p>
+            </div>
+          </details>
+
+          <details class="authority-section" id="sec-ocsf" data-disclosure-key="sec-ocsf">
+            <summary class="authority-summary">
+              <span class="summary-main">
+                <span class="authority-kicker">OCSF v1.8.0</span>
+                <span class="authority-title">OpenShell Runtime Telemetry (gateway &amp; supervisor)</span>
+              </span>
+              <span class="summary-status mono" id="summary-ocsf-status">○ [UNVERIFIED]</span>
+            </summary>
+            <div class="authority-body" id="body-ocsf">
+              <div class="ocsf-slots-grid" id="ocsf-slots-grid"></div>
+              <div class="filter-bar" role="group" aria-label="Filter OCSF events">
+                <button type="button" class="btn btn-filter" data-ocsf-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="btn btn-filter" data-ocsf-filter="supervisor" aria-pressed="false">Supervisor</button>
+                <button type="button" class="btn btn-filter" data-ocsf-filter="gateway" aria-pressed="false">Gateway</button>
+                <button type="button" class="btn btn-filter" data-ocsf-filter="denied" aria-pressed="false">Denied</button>
+              </div>
+              <div class="event-list" id="ocsf-event-list">
+                <p class="empty-state">○ [UNVERIFIED] — No OpenShell OCSF JSONL telemetry loaded.</p>
+              </div>
+            </div>
+          </details>
+
+          <details class="authority-section" id="sec-middleware" data-disclosure-key="sec-middleware">
+            <summary class="authority-summary">
+              <span class="summary-main">
+                <span class="authority-kicker">MIDDLEWARE</span>
+                <span class="authority-title">Pre-Credentials Supervisor Guard (proofforge-guard)</span>
+              </span>
+              <span class="summary-status mono" id="summary-middleware-status">○ [UNVERIFIED]</span>
+            </summary>
+            <div class="authority-body" id="body-middleware">
+              <p class="authority-caption">
+                Inspects outbound <code>POST /v1/drafts</code> payloads outside the sandbox at <code>PRE_CREDENTIALS</code>—blocking unverified digests before OpenShell injects provider credentials.
+              </p>
+              <div class="event-list" id="middleware-event-list">
+                <p class="empty-state">○ [UNVERIFIED] — No supervisor middleware decisions recorded.</p>
+              </div>
+            </div>
+          </details>
+
+          <details class="authority-section" id="sec-registry" data-disclosure-key="sec-registry" open>
+            <summary class="authority-summary">
+              <span class="summary-main">
+                <span class="authority-kicker">REGISTRY</span>
+                <span class="authority-title">Signed Receipts, Quarantine &amp; Human Gate</span>
+              </span>
+              <span class="summary-status mono" id="summary-registry-status">○ [UNVERIFIED]</span>
+            </summary>
+            <div class="authority-body" id="body-registry">
+              <div class="human-gate-banner" id="human-gate-banner">
+                <div class="human-gate-title">
+                  <span aria-hidden="true">🔒</span>
+                  <span>FINAL PUBLICATION: HUMAN REQUIRED</span>
+                </div>
+                <p class="human-gate-detail" id="human-gate-detail">
+                  Autonomous agents may create verified drafts only. <code>POST /v1/publish</code> unconditionally returns <code>403 HUMAN_APPROVAL_REQUIRED</code>.
+                </p>
+                <div class="publish-blocks-list" id="publish-blocks-list"></div>
+              </div>
+
+              <div class="registry-subsection">
+                <h3 class="subsection-heading">Accepted Release Drafts</h3>
+                <div class="event-list" id="registry-drafts-list">
+                  <p class="empty-state">○ [UNVERIFIED] — No accepted release drafts yet.</p>
+                </div>
+              </div>
+
+              <div class="registry-subsection">
+                <h3 class="subsection-heading">Quarantined Draft Attempts</h3>
+                <div class="event-list" id="registry-quarantine-list">
+                  <p class="empty-state">None recorded.</p>
+                </div>
+              </div>
+
+              <div class="registry-subsection">
+                <h3 class="subsection-heading">Signed Inspector Receipts</h3>
+                <div class="event-list" id="registry-receipts-list">
+                  <p class="empty-state">○ [UNVERIFIED] — No signed inspection receipts recorded.</p>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+    </aside>
+  </div>
+</body>
+</html>

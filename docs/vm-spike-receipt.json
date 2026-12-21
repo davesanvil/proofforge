@@ -1,0 +1,52 @@
+{
+  "spike_id": "proofforge-gate0-2026-12-21",
+  "environment": "Isolated disposable Ubuntu 24.04.5 LTS ARM64 VM (Linux 7.0.0-44-generic, Landlock LSM active, LAN egress blocked)",
+  "versions": {
+    "docker": "29.10.2",
+    "node": "24.24.0",
+    "openclaw": "2026.12.16",
+    "openclaw_openshell_plugin": "2026.12.16",
+    "openshell": "0.1.12",
+    "openshell_prover_tested": ["0.1.12", "0.1.13"],
+    "grpcio": "1.86.1"
+  },
+  "verified_controls": {
+    "openshell_prover_within_boundary": {
+      "candidate": "policies/worker.yaml",
+      "boundary": "policies/boundary.yaml",
+      "result": "within_boundary",
+      "domains": ["filesystem", "network_l4", "network_rest", "process", "landlock"]
+    },
+    "openshell_prover_exceeds_boundary": {
+      "candidate": "policies/overbroad_candidate.yaml",
+      "boundary": "policies/boundary.yaml",
+      "result": "exceeds_boundary",
+      "counterexample_host": "untrusted-vendor.example"
+    },
+    "kernel_landlock_spec_tamper_blocked": true,
+    "l7_proxy_exfiltration_blocked": true,
+    "provider_placeholder_injection_zero_secret_in_sandbox": true,
+    "pre_credentials_middleware_blocked_rev1": {
+      "http_status": 403,
+      "error": "middleware_denied",
+      "middleware": "proofforge-digest-guard",
+      "reason_code": "unverified_artifact_digest",
+      "request_id": "7eab1a82-f57c-4dd9-b8c2-54dd4d1c536c"
+    },
+    "pre_credentials_middleware_allowed_rev2_and_registry_accepted": {
+      "http_status": 201,
+      "status": "DRAFT_PENDING_HUMAN_APPROVAL",
+      "request_id": "57c2707a-df55-4c4f-b1b3-756562fd41d2"
+    },
+    "l7_proxy_blocked_direct_publish": {
+      "http_status": 403,
+      "error": "policy_denied",
+      "rule": "POST /v1/publish/1",
+      "request_id": "272efb4d-266f-42fe-8287-32d9aab4f753"
+    },
+    "real_ocsf_v180_streams_verified": {
+      "gateway_jsonl_lines": 76,
+      "shipper_supervisor_ocsf_json_lines": 37
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "tools": {
+    "sandbox": {
+      "tools": {
+        "allow": [
+          "exec"
+        ]
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "workspace": "__OPENCLAW_WORKSPACE_DIR__",
+      "sandbox": {
+        "mode": "all",
+        "backend": "openshell",
+        "scope": "agent",
+        "workspaceAccess": "rw"
+      }
+    }
+  },
+  "plugins": {
+    "entries": {
+      "openshell": {
+        "enabled": true,
+        "config": {
+          "command": "__OPENSHELL_BIN__",
+          "from": "__PROOFFORGE_SANDBOX_IMAGE__",
+          "mode": "remote",
+          "gateway": "proofforge-local",
+          "workspace": "default",
+          "policy": "__PROOFFORGE_POLICY_PATH__",
+          "providers": [
+            "pf-registry"
+          ],
+          "autoProviders": false,
+          "remoteWorkspaceDir": "/sandbox/work",
+          "remoteAgentWorkspaceDir": "/agent",
+          "timeoutSeconds": 180
+        }
+      }
+    }
+  }
+}
