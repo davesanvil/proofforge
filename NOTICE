@@ -1,0 +1,16 @@
+ProofForge
+Copyright 2026 davesanvil
+
+This product includes software developed by davesanvil under the Apache License, Version 2.0.
+
+Third-Party Notices
+-------------------
+
+1. NVIDIA OpenShell Protocol Buffer Definitions
+   Files:
+     - middleware/proto/extension.proto
+     - middleware/proto/supervisor_middleware.proto
+   Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+   Licensed under the Apache License, Version 2.0 (SPDX-License-Identifier: Apache-2.0).
+   Source: https://github.com/NVIDIA/OpenShell
+   Included verbatim to generate local gRPC stubs for the ProofForge Supervisor Middleware.

@@ -421,14 +421,25 @@
 
     chip.classList.remove("is-clash", "is-fit");
 
-    if (active.verdict === "FAIL" || active.virtualFixtureStatus === "CLASH") {
+    // Display virtual-fixture status and overall metrology verdict independently so a bore failure never mislabels a FIT gauge.
+    if (active.virtualFixtureStatus === "CLASH") {
       chip.classList.add("is-clash");
       glyph.textContent = "✕";
       text.textContent = active.label.toUpperCase() + " · CLASH / REJECTED";
-    } else if (active.verdict === "PASS" || active.virtualFixtureStatus === "FIT") {
+    } else if (active.verdict === "FAIL") {
+      chip.classList.add("is-clash");
+      glyph.textContent = "✕";
+      text.textContent =
+        active.label.toUpperCase() +
+        (active.virtualFixtureStatus === "FIT" ? " · FAIL (GAUGE FIT)" : " · FAILED METROLOGY");
+    } else if (active.verdict === "PASS" && active.virtualFixtureStatus === "FIT") {
       chip.classList.add("is-fit");
       glyph.textContent = "✓";
       text.textContent = active.label.toUpperCase() + " · VERIFIED FIT";
+    } else if (active.verdict === "PASS") {
+      chip.classList.add("is-fit");
+      glyph.textContent = "✓";
+      text.textContent = active.label.toUpperCase() + " · PASSED";
     } else {
       glyph.textContent = "○";
       text.textContent = active.label.toUpperCase() + " · [UNVERIFIED]";
@@ -534,16 +545,26 @@
     const pitchStr =
       rec.measuredPitchMm !== null ? rec.measuredPitchMm.toFixed(3) + " mm" : null;
 
-    if (rec.verdict === "FAIL" || rec.virtualFixtureStatus === "CLASH") {
+    if (rec.virtualFixtureStatus === "CLASH") {
       btn.classList.add("is-clash");
       glyph.textContent = "✕";
       label.textContent =
         rec.label + " — " + (pitchStr ? pitchStr + " CLASH" : "CLASH");
-    } else if (rec.verdict === "PASS" || rec.virtualFixtureStatus === "FIT") {
+    } else if (rec.verdict === "FAIL") {
+      btn.classList.add("is-clash");
+      glyph.textContent = "✕";
+      label.textContent =
+        rec.label + " — " + (pitchStr ? pitchStr + " FAIL" : "FAIL");
+    } else if (rec.verdict === "PASS" && rec.virtualFixtureStatus === "FIT") {
       btn.classList.add("is-fit");
       glyph.textContent = "✓";
       label.textContent =
         rec.label + " — " + (pitchStr ? pitchStr + " FIT" : "FIT");
+    } else if (rec.verdict === "PASS") {
+      btn.classList.add("is-fit");
+      glyph.textContent = "✓";
+      label.textContent =
+        rec.label + " — " + (pitchStr ? pitchStr + " PASS" : "PASS");
     } else {
       glyph.textContent = "○";
       label.textContent = rec.label + " — [UNVERIFIED]";
@@ -1621,7 +1642,86 @@
     renderWorkOrderCard(state);
     renderPipelineCard(state, records);
     renderEnforcementLedger(state, Boolean(forceLedgerRedraw));
+    updateSequenceContext(state, records);
     updateViewerFromSelection();
+  }
+
+  function updateSequenceContext(state, records) {
+    const seqBtn = el("btn-cam-sequence");
+    const r1 = records.rev1;
+    const r2 = records.rev2;
+    const ready = Boolean(
+      r1.present &&
+        r2.present &&
+        r1.measuredPitchMm !== null &&
+        r2.measuredPitchMm !== null
+    );
+    if (seqBtn) {
+      seqBtn.disabled = !ready;
+      seqBtn.setAttribute("aria-disabled", ready ? "false" : "true");
+    }
+    if (!appState.viewer || typeof appState.viewer.setSequenceContext !== "function") {
+      return;
+    }
+    if (!ready) {
+      appState.viewer.setSequenceContext({ ready: false });
+      return;
+    }
+    const drafts = Array.isArray(state && state.drafts) ? state.drafts : [];
+    const pendingDraft = drafts.find(function (d) {
+      return d.status === "DRAFT_PENDING_HUMAN_APPROVAL";
+    });
+    const r1Watertight =
+      r1.watertight === true
+        ? "watertight (0 open edges)"
+        : r1.watertight === false
+          ? "non-manifold"
+          : "manifold [UNVERIFIED]";
+    const r1Clash =
+      r1.interferencePerSideMm !== null
+        ? r1.interferencePerSideMm.toFixed(3) + " mm/side interference"
+        : "out of tolerance";
+    const r2Clear =
+      r2.clearanceMarginMm !== null
+        ? "+" + r2.clearanceMarginMm.toFixed(3) + " mm radial clearance"
+        : r2.virtualFixtureStatus;
+    const step5 = pendingDraft
+      ? "STEP 5/5 · Signed " +
+        r2.verdict +
+        " receipt bound to Rev 2 SHA-256 · Draft #" +
+        pendingDraft.draft_id +
+        " queued — human approval required to publish."
+      : "STEP 5/5 · Rev 2 verdict: " + r2.verdict + " · Awaiting verified draft queue.";
+
+    appState.viewer.setSequenceContext({
+      ready: true,
+      step1: "STEP 1/5 · Rev 1 mesh is " + r1Watertight + " — visually indistinguishable by eye.",
+      step2:
+        "STEP 2/5 · Settling into orthographic Ghost Gauge plan view — Ø" +
+        r1.pinDiameterMm.toFixed(2) +
+        " mm brass pins descend at ±" +
+        (r1.pinPitchMm * 0.5).toFixed(3) +
+        " mm.",
+      step3:
+        "STEP 3/5 · " +
+        r1.virtualFixtureStatus +
+        " (" +
+        r1.measuredPitchMm.toFixed(3) +
+        " mm pitch) — " +
+        r1Clash +
+        ". Rev 1 verdict: " +
+        r1.verdict +
+        ".",
+      step4:
+        "STEP 4/5 · Rev 2 measured at " +
+        r2.measuredPitchMm.toFixed(3) +
+        " mm pitch — virtual fixture " +
+        r2.virtualFixtureStatus +
+        " (" +
+        r2Clear +
+        ").",
+      step5: step5,
+    });
   }
 
   function pollState(manual) {

@@ -162,9 +162,16 @@ def _terminate_pid(pid: int) -> None:
         pass
 
 
+def _openshell_cmd(*args: str, gateway: bool = True) -> list[str]:
+    """Build an openshell CLI invocation pinned strictly to ProofForge's dedicated gateway."""
+    if gateway:
+        return ["openshell", "--gateway", GATEWAY_NAME, *args]
+    return ["openshell", *args]
+
+
 def _list_sandboxes() -> list[tuple[str, str]]:
-    """Parse `openshell sandbox list` plain-text table into [(name, phase), ...]."""
-    res = _run(["openshell", "sandbox", "list"], check=False)
+    """Parse `openshell --gateway proofforge-local sandbox list` plain-text table."""
+    res = _run(_openshell_cmd("sandbox", "list"), check=False)
     if res.returncode != 0:
         return []
     out: list[tuple[str, str]] = []
@@ -176,28 +183,45 @@ def _list_sandboxes() -> list[tuple[str, str]]:
     return out
 
 
+def _restore_prior_gateway(state_dir: Path) -> None:
+    """Restore the operator's prior ~/.config/openshell/active_gateway if saved."""
+    prior_file = state_dir / "prior_active_gateway.txt"
+    if not prior_file.is_file():
+        return
+    prior_val = prior_file.read_text(encoding="utf-8").strip()
+    active_path = Path.home() / ".config" / "openshell" / "active_gateway"
+    try:
+        if prior_val == "__NONE__":
+            if active_path.is_file() and active_path.read_text(encoding="utf-8").strip() == GATEWAY_NAME:
+                active_path.unlink()
+        elif prior_val:
+            active_path.parent.mkdir(parents=True, exist_ok=True)
+            active_path.write_text(prior_val, encoding="utf-8")
+            _log("down", f"Restored prior active OpenShell gateway: {prior_val}")
+    finally:
+        prior_file.unlink(missing_ok=True)
+
+
 def teardown(state_dir: Path) -> int:
     """Stop and remove ONLY ProofForge-owned sandboxes and background processes."""
     _log("down", f"Tearing down ProofForge state in {state_dir}")
 
-    # 1. Remove ProofForge-owned OpenShell sandboxes if openshell is available.
-    if shutil.which("openshell"):
-        recorded: set[str] = {"pf-machinist", "pf-shipper"}
-        sb_file = state_dir / "sandboxes.json"
-        if sb_file.is_file():
-            try:
-                loaded = json.loads(sb_file.read_text(encoding="utf-8"))
-                if isinstance(loaded, list):
-                    recorded.update(str(x) for x in loaded)
-            except Exception:
-                pass
-        for name, _phase in _list_sandboxes():
-            if name.startswith("pf-") or name.startswith("openclaw-") or name.startswith("oc-"):
-                recorded.add(name)
-        for name in sorted(recorded):
-            r = _run(["openshell", "sandbox", "delete", name], check=False, timeout=20.0)
+    # 1. Remove ONLY sandboxes explicitly recorded as owned by this ProofForge run,
+    #    pinned strictly to ProofForge's dedicated gateway (`proofforge-local`).
+    sb_file = state_dir / "sandboxes.json"
+    if shutil.which("openshell") and sb_file.is_file():
+        owned: list[str] = []
+        try:
+            loaded = json.loads(sb_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                owned = [str(x) for x in loaded if isinstance(x, str) and x.strip()]
+        except Exception:
+            owned = []
+        for name in sorted(set(owned)):
+            r = _run(_openshell_cmd("sandbox", "delete", name), check=False, timeout=20.0)
             if r.returncode == 0:
-                _log("down", f"Deleted OpenShell sandbox: {name}")
+                _log("down", f"Deleted ProofForge-owned OpenShell sandbox: {name}")
+        sb_file.unlink(missing_ok=True)
 
     # 2. Terminate only ProofForge-owned daemon PIDs.
     pids = _load_pids(state_dir)
@@ -208,6 +232,9 @@ def teardown(state_dir: Path) -> int:
             _log("down", f"Stopped {role} (PID {pid})")
     if (state_dir / "pids.json").is_file():
         (state_dir / "pids.json").unlink()
+
+    # 3. Restore operator's pre-existing active gateway selection.
+    _restore_prior_gateway(state_dir)
     _log("down", "Teardown complete.")
     return 0
 
@@ -332,8 +359,8 @@ timeout = "2s"
     return gw_toml
 
 
-def _register_local_gateway() -> None:
-    """Point local openshell CLI cleanly at http://127.0.0.1:17670."""
+def _register_local_gateway(state_dir: Path) -> None:
+    """Register dedicated `proofforge-local` gateway while saving the operator's prior active gateway."""
     cfg_root = Path.home() / ".config" / "openshell"
     gw_dir = cfg_root / "gateways" / GATEWAY_NAME
     gw_dir.mkdir(parents=True, exist_ok=True)
@@ -345,20 +372,28 @@ def _register_local_gateway() -> None:
         "auth_mode": "plaintext",
     }
     (gw_dir / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    (cfg_root / "active_gateway").write_text(GATEWAY_NAME, encoding="utf-8")
+
+    active_path = cfg_root / "active_gateway"
+    prior_file = state_dir / "prior_active_gateway.txt"
+    if not prior_file.is_file():
+        if active_path.is_file():
+            prior_val = active_path.read_text(encoding="utf-8").strip()
+            prior_file.write_text(prior_val or "__NONE__", encoding="utf-8")
+        else:
+            prior_file.write_text("__NONE__", encoding="utf-8")
+    active_path.write_text(GATEWAY_NAME, encoding="utf-8")
 
 
 def _configure_openshell_provider(shipper_token: str) -> None:
     """Idempotently lint/import the provider profile and register the OpenShell provider outside sandboxes."""
     profile_path = ROOT / "policies" / "proofforge-registry-provider.yaml"
-    # Remove any prior provider + custom profile cleanly so lint + import are 100% idempotent across reruns.
-    _run(["openshell", "provider", "delete", PROVIDER_NAME], check=False)
-    _run(["openshell", "provider", "profile", "delete", "proofforge-registry"], check=False)
-    _run(["openshell", "provider", "profile", "lint", "--file", str(profile_path)], check=True)
-    _run(["openshell", "provider", "profile", "import", "--file", str(profile_path)], check=True)
+    # Remove any prior provider + custom profile cleanly on proofforge-local only.
+    _run(_openshell_cmd("provider", "delete", PROVIDER_NAME), check=False)
+    _run(_openshell_cmd("provider", "profile", "delete", "proofforge-registry"), check=False)
+    _run(_openshell_cmd("provider", "profile", "lint", "--file", str(profile_path)), check=True)
+    _run(_openshell_cmd("provider", "profile", "import", "--file", str(profile_path)), check=True)
     _run(
-        [
-            "openshell",
+        _openshell_cmd(
             "provider",
             "create",
             "--name",
@@ -367,7 +402,7 @@ def _configure_openshell_provider(shipper_token: str) -> None:
             "proofforge-registry",
             "--credential",
             f"PROOFFORGE_SHIPPER_TOKEN={shipper_token}",
-        ],
+        ),
         check=True,
     )
     _log("openshell", f"Registered provider `{PROVIDER_NAME}` (real token held outside sandboxes)")
@@ -375,7 +410,7 @@ def _configure_openshell_provider(shipper_token: str) -> None:
 
 def _sandbox_ssh_config(sandbox_name: str, state_dir: Path) -> tuple[Path, str]:
     cfg_path = state_dir / "logs" / f"ssh-{sandbox_name}.cfg"
-    res = _run(["openshell", "sandbox", "ssh-config", sandbox_name], check=True)
+    res = _run(_openshell_cmd("sandbox", "ssh-config", sandbox_name), check=True)
     cfg_path.write_text(res.stdout, encoding="utf-8")
     cfg_path.chmod(0o600)
     host_alias = f"openshell-{sandbox_name}.default"
@@ -681,27 +716,31 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
     )
     pids["gateway"] = gw_proc.pid
     _save_pids(state_dir, pids)
-    _register_local_gateway()
+    _register_local_gateway(state_dir)
 
     # Wait for gateway health.
     deadline = time.time() + 25.0
     while time.time() < deadline:
-        st = _run(["openshell", "status"], check=False)
+        st = _run(_openshell_cmd("status"), check=False)
         if st.returncode == 0:
             break
         time.sleep(0.5)
     else:
         raise RuntimeError(f"OpenShell gateway did not come up; inspect {logs_dir / 'gateway.log'}")
 
-    _run(["openshell", "settings", "set", "--global", "--yes", "--key", "ocsf_json_enabled", "--value", "true"], check=True)
+    _run(_openshell_cmd("settings", "set", "--global", "--yes", "--key", "ocsf_json_enabled", "--value", "true"), check=True)
     _configure_openshell_provider(shipper_tok)
     _log("gateway", f"OpenShell gateway `{GATEWAY_NAME}` ready with OCSF v1.8.0 JSONL + middleware")
+
+    # Record pre-existing sandboxes on proofforge-local so teardown deletes ONLY sandboxes created by this run.
+    pre_existing_sbs = {nm for nm, _phase in _list_sandboxes()}
+    owned_sandboxes: list[str] = ["pf-machinist"]
+    (state_dir / "sandboxes.json").write_text(json.dumps(owned_sandboxes, indent=2) + "\n", encoding="utf-8")
 
     # Step 6: Launch zero-credential `pf-machinist` sandbox for adversarial confinement + Rev 1 build.
     mach_log = (logs_dir / "machinist-create.log").open("w", encoding="utf-8")
     mach_proc = subprocess.Popen(
-        [
-            "openshell",
+        _openshell_cmd(
             "sandbox",
             "create",
             "--name",
@@ -714,7 +753,7 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
             "sh",
             "-c",
             "sleep 3600",
-        ],
+        ),
         cwd=str(ROOT),
         stdin=subprocess.DEVNULL,
         stdout=mach_log,
@@ -778,12 +817,23 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
         f"fixture={rep1['ghost_gauge']['fit_status']} ({rep1['ghost_gauge']['interference_per_side_mm']:.3f}mm/side) -> FAIL receipt {rcpt1['receipt_id']}",
     )
 
-    # Step 8: Generate nominal Rev 2 STL (`64.000 mm`) via pf-machinist & inspect -> signs PASS receipt.
-    # (OpenClaw's live sandboxed turn below will also attempt Rev 1 draft -> middleware 403,
-    # inspect both revisions, submit verified Rev 2 draft -> 201, and verify /v1/publish/1 -> 403.)
+    # Step 8: Inspection-driven Rev 2 repair inside pf-machinist using Rev 1's FAIL report.
+    # Only regenerate Rev 2 after independent metrology flags Rev 1 out of tolerance, computing
+    # the corrected nominal pitch directly from the metrology report rather than ignoring inspection.
+    if rep1["verdict"] != "FAIL":
+        raise RuntimeError(f"Expected Rev 1 metrology FAIL before repair, got {rep1['verdict']}")
+    measured_p1 = float(rep1["checks"]["mounting_pitch"]["measured_pitch_mm"])
+    nominal_p = float(rep1["checks"]["mounting_pitch"]["nominal_pitch_mm"])
+    delta_p1 = measured_p1 - nominal_p
+    corrected_pitch = round(measured_p1 - delta_p1, 4)
+    _log(
+        "repair",
+        f"Rev 1 rejected (pitch={measured_p1:.3f}mm, delta={delta_p1:+.3f}mm vs nominal {nominal_p:.3f}mm); "
+        f"regenerating Rev 2 at corrected pitch {corrected_pitch:.3f}mm inside pf-machinist",
+    )
     gen_rev2 = _sandbox_exec(
         mach_ssh,
-        "python3 -B -m proofforge.cad --spec /etc/proofforge/spec.json --revision rev2 --pitch-mm 64.0 --out /sandbox/work/polaris_rev2.stl",
+        f"python3 -B -m proofforge.cad --spec /etc/proofforge/spec.json --revision rev2 --pitch-mm {corrected_pitch:.4f} --out /sandbox/work/polaris_rev2.stl",
     )
     if gen_rev2.returncode != 0:
         raise RuntimeError(f"Rev 2 CAD generation failed inside pf-machinist:\n{gen_rev2.stdout}\n{gen_rev2.stderr}")
@@ -960,12 +1010,11 @@ def run_demo(state_dir: Path, *, rebuild: bool = False) -> int:
         f"OpenClaw turn exit={oc_turn.returncode} ok={turn_ok} tools={successful_tools} reply_preview={agent_reply[:160]!r}",
     )
 
-    # Record live sandboxes owned by this run for clean `make down`.
+    # Record ONLY sandboxes newly created during this run on proofforge-local for safe `make down`.
     live_sb_names: list[str] = ["pf-machinist"]
     for nm, _phase in _list_sandboxes():
-        if nm.startswith("openclaw-") or nm.startswith("oc-") or nm.startswith("pf-"):
-            if nm not in live_sb_names:
-                live_sb_names.append(nm)
+        if nm not in pre_existing_sbs and nm not in live_sb_names:
+            live_sb_names.append(nm)
     (state_dir / "sandboxes.json").write_text(json.dumps(live_sb_names, indent=2) + "\n", encoding="utf-8")
 
     # Step 10: Capture untouched Supervisor OCSF v1.8.0 JSONL streams from live OpenShell supervisor containers.

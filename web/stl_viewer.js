@@ -577,7 +577,19 @@
     }
   };
 
+  ProofForgeSTLViewer.prototype.setSequenceContext = function (ctx) {
+    this.sequenceContext = ctx || null;
+  };
+
   ProofForgeSTLViewer.prototype.startSequence = function () {
+    const ctx = this.sequenceContext;
+    if (!ctx || !ctx.ready) {
+      this._emitCaption("○ [UNVERIFIED] — Load both Rev 1 and Rev 2 inspection records to play the sequence.");
+      if (typeof this.opts.onSequenceStateChange === "function") {
+        this.opts.onSequenceStateChange(false, this.mode === "sequence" ? "hero" : this.mode);
+      }
+      return;
+    }
     this.mode = "sequence";
     this.sequence.active = true;
     this.sequence.elapsed = 0;
@@ -617,19 +629,22 @@
 
   ProofForgeSTLViewer.prototype._advanceSequence = function (dt) {
     const seq = this.sequence;
+    const ctx = this.sequenceContext;
+    if (!ctx || !ctx.ready) {
+      this.stopSequence();
+      return;
+    }
     seq.elapsed += dt;
     const t = seq.elapsed;
 
-    // 5-stage precision inspection story (11.2s total)
+    // 5-stage precision inspection story (11.2s total), driven strictly by live loaded records.
     if (t < 2.0) {
       if (seq.lastStage !== 1) {
         seq.lastStage = 1;
         if (typeof this.opts.onRequestRevision === "function") {
           this.opts.onRequestRevision("rev1");
         }
-        this._emitCaption(
-          "STEP 1/5 · Rev 1 mesh is watertight (0 open edges) — visually indistinguishable by eye."
-        );
+        this._emitCaption(ctx.step1);
       }
       this.target.yaw = DEFAULT_HERO_YAW + t * 0.28;
       this.target.pitch = DEFAULT_HERO_PITCH;
@@ -641,9 +656,7 @@
     } else if (t < 3.9) {
       if (seq.lastStage !== 2) {
         seq.lastStage = 2;
-        this._emitCaption(
-          "STEP 2/5 · Settling into orthographic Ghost Gauge plan view — Ø4.00 mm brass pins descend at ±32.000 mm."
-        );
+        this._emitCaption(ctx.step2);
       }
       const p = easeOutCubic((t - 2.0) / 1.8);
       this.target.yaw = 0.0;
@@ -656,15 +669,7 @@
     } else if (t < 6.4) {
       if (seq.lastStage !== 3) {
         seq.lastStage = 3;
-        const clashLabel =
-          this.meta && typeof this.meta.measuredPitchMm === "number"
-            ? this.meta.measuredPitchMm.toFixed(3) + " mm pitch"
-            : "Rev 1 pitch drift";
-        this._emitCaption(
-          "STEP 3/5 · CLASH DETECTED (" +
-            clashLabel +
-            ") — inner hole edges interfere by 0.150 mm per side. Rev 1 REJECTED."
-        );
+        this._emitCaption(ctx.step3);
       }
       this.target.yaw = 0.0;
       this.target.pitch = 0.0;
@@ -679,9 +684,7 @@
         if (typeof this.opts.onRequestRevision === "function") {
           this.opts.onRequestRevision("rev2");
         }
-        this._emitCaption(
-          "STEP 4/5 · Rev 2 regenerated at 64.000 mm nominal pitch — brass pins seat cleanly (+0.250 mm clearance)."
-        );
+        this._emitCaption(ctx.step4);
       }
       this.target.yaw = 0.0;
       this.target.pitch = 0.0;
@@ -693,9 +696,7 @@
     } else if (t < 11.4) {
       if (seq.lastStage !== 5) {
         seq.lastStage = 5;
-        this._emitCaption(
-          "STEP 5/5 · Signed PASS receipt bound to Rev 2 SHA-256 · Draft queued — human approval required to publish."
-        );
+        this._emitCaption(ctx.step5);
       }
       this.target.yaw = DEFAULT_HERO_YAW * 0.85;
       this.target.pitch = 48 * DEG;
@@ -1247,10 +1248,15 @@
     const liveMargin = radialClearance - visualShift;
     const liveInterference = Math.max(0, -liveMargin);
 
+    // Decouple Ghost Gauge fit status from overall inspection verdict (e.g., sensor-bore failure can coexist with FIT pins).
     let state = "UNVERIFIED";
-    if (meta.virtualFixtureStatus === "CLASH" || meta.verdict === "FAIL") {
+    if (meta.virtualFixtureStatus === "CLASH") {
       state = "CLASH";
-    } else if (meta.virtualFixtureStatus === "FIT" || meta.verdict === "PASS") {
+    } else if (meta.virtualFixtureStatus === "FIT") {
+      state = "FIT";
+    } else if (meta.verdict === "FAIL") {
+      state = "CLASH";
+    } else if (meta.verdict === "PASS") {
       state = "FIT";
     }
 

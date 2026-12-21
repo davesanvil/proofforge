@@ -803,6 +803,17 @@ class TestOCSFParserAndEvidenceLedger(unittest.TestCase):
             self.assertEqual(empty_rollup["application_receipts"]["status"], "UNVERIFIED")
             self.assertFalse(empty_rollup["summary"]["all_verified"])
 
+            # Partial telemetry (gateway-only without supervisor/network/denials) MUST stay UNVERIFIED.
+            partial_rollup = evaluate_evidence(
+                [ev for ev in events if ev["source_stream"] == "gateway"],
+                prover_results=[{"candidate": "policies/worker.yaml", "result": "within_boundary"}],
+                receipts=[{"receipt_id": "rcpt-1", "verdict": "PASS"}],
+                drafts=[{"draft_id": 1, "status": "DRAFT_PENDING_HUMAN_APPROVAL"}],
+                middleware_events=[{"decision": "deny", "reason": "FAIL receipt"}],
+            )
+            self.assertEqual(partial_rollup["openshell_ocsf"]["status"], "UNVERIFIED")
+            self.assertFalse(partial_rollup["summary"]["all_verified"])
+
             # Populated evidence keeps all 4 domains strictly separated.
             full_rollup = evaluate_evidence(
                 events,

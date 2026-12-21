@@ -288,7 +288,7 @@ code {
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
-.btn:hover,
+.btn:not(:disabled):hover,
 .action-link:not(.is-disabled):hover {
   border-color: var(--brass);
   background-color: #1F252A;
@@ -364,6 +364,7 @@ code {
   color: var(--text-primary);
 }
 
+.btn:disabled,
 .action-link.is-disabled {
   opacity: 0.55;
   cursor: not-allowed;

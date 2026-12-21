@@ -407,7 +407,6 @@ def evaluate_evidence(
         elif event.get("decision") == "ALLOWED":
             allowed_count += 1
 
-    ocsf_status = "VERIFIED" if len(events_list) > 0 else "UNVERIFIED"
     ocsf_slots = {
         "gateway_stream": "VERIFIED" if stream_counts.get("gateway", 0) > 0 else "UNVERIFIED",
         "supervisor_stream": "VERIFIED" if stream_counts.get("supervisor", 0) > 0 else "UNVERIFIED",
@@ -415,6 +414,13 @@ def evaluate_evidence(
         "network_enforcement": "VERIFIED" if network_events_count > 0 else "UNVERIFIED",
         "egress_blocks_observed": "VERIFIED" if len(denied_events) > 0 else "UNVERIFIED",
     }
+    # Require gateway + supervisor streams, network enforcement, and at least one denial
+    # before reporting the OCSF telemetry domain as fully VERIFIED. Partial logs stay UNVERIFIED.
+    core_slots_ok = all(
+        ocsf_slots[k] == "VERIFIED"
+        for k in ("gateway_stream", "supervisor_stream", "network_enforcement", "egress_blocks_observed")
+    )
+    ocsf_status = "VERIFIED" if core_slots_ok else "UNVERIFIED"
 
     openshell_ocsf = {
         "status": ocsf_status,

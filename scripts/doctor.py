@@ -48,9 +48,43 @@ def check_all() -> dict:
         }
     )
 
+    # Check Docker Engine reachability and minimum version (>= 28).
+    docker_path = shutil.which("docker")
+    if not docker_path:
+        checks.append(
+            {
+                "name": "docker_engine",
+                "required": True,
+                "status": "MISSING",
+                "detail": "docker CLI not found on PATH",
+            }
+        )
+    else:
+        ok_info, ver_str = _run(["docker", "info", "--format", "{{.ServerVersion}}"])
+        if not ok_info:
+            ok_info, ver_str = _run(["sg", "docker", "-c", "docker info --format '{{.ServerVersion}}'"])
+        major = 0
+        if ok_info and ver_str:
+            try:
+                major = int(ver_str.strip().split(".")[0])
+            except ValueError:
+                major = 0
+        checks.append(
+            {
+                "name": "docker_engine",
+                "required": True,
+                "status": "PASS" if (ok_info and major >= 28) else "FAIL",
+                "detail": (
+                    f"{docker_path} (Engine {ver_str}, requires >= 28)"
+                    if ok_info
+                    else f"Docker daemon unreachable ({ver_str or 'check docker service/group'})"
+                ),
+            }
+        )
+
     for tool, args, required in [
-        ("docker", ["docker", "--version"], True),
         ("openshell", ["openshell", "--version"], True),
+        ("openshell-gateway", ["openshell-gateway", "--version"], True),
         ("openshell-prover", ["openshell-prover", "--version"], True),
         ("openclaw", ["openclaw", "--version"], True),
         ("curl", ["curl", "--version"], True),
@@ -120,6 +154,30 @@ def check_all() -> dict:
                 "detail": f"non-Linux host ({os.uname().sysname}); run inside Linux VM/Docker for kernel Landlock",
             }
         )
+
+    grpc_ok = False
+    grpc_detail = "missing (pip install -r middleware/requirements.txt or set PROOFFORGE_VENV_PYTHON)"
+    for cand in [
+        os.environ.get("PROOFFORGE_VENV_PYTHON", ""),
+        str(Path.home() / "proofforge-venv" / "bin" / "python"),
+        str(ROOT / ".venv" / "bin" / "python"),
+        sys.executable,
+    ]:
+        if not cand or not Path(cand).is_file():
+            continue
+        ok_g, ver_g = _run([cand, "-c", "import grpc, google.protobuf; print(grpc.__version__)"])
+        if ok_g:
+            grpc_ok = True
+            grpc_detail = f"grpcio {ver_g} ({cand})"
+            break
+    checks.append(
+        {
+            "name": "middleware_grpc_deps",
+            "required": True,
+            "status": "PASS" if grpc_ok else "MISSING",
+            "detail": grpc_detail,
+        }
+    )
 
     stubs_ok = (ROOT / "middleware" / "gen" / "supervisor_middleware_pb2.py").is_file()
     checks.append(

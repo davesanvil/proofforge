@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from proofforge.metrology import inspect_stl_file
-from proofforge.ocsf import parse_ocsf_files
+from proofforge.ocsf import evaluate_evidence, parse_ocsf_files
 from proofforge.receipts import sha256_file, verify_inspection_receipt
 
 
@@ -158,26 +158,29 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
     else:
         add("openshell_prover_counterexample", "UNVERIFIED", "missing prover_overbroad.json")
 
-    # 4. Real OpenShell OCSF v1.8.0 JSONL telemetry (gateway + supervisor).
+    # 4. Real OpenShell OCSF v1.8.0 JSONL telemetry (gateway + supervisor + network + denials).
     ocsf_files = [
         p
         for p in sorted(ocsf_dir.glob("*.jsonl"))
         if p.is_file() and "middleware" not in p.name.lower() and "guard" not in p.name.lower()
     ]
+    ocsf_events: list[dict] = []
     if ocsf_files:
-        events, parse_errors = parse_ocsf_files(ocsf_files)
-        denied = [e for e in events if e.get("decision") == "DENIED"]
-        streams = sorted({e.get("source_stream", "unknown") for e in events})
-        ok = len(events) > 0 and len(denied) >= 1 and "supervisor" in streams
+        ocsf_events, parse_errors = parse_ocsf_files(ocsf_files)
+        ev_eval = evaluate_evidence(ocsf_events, parse_errors=parse_errors)
+        ocsf_dom = ev_eval["openshell_ocsf"]
+        slots = ocsf_dom["slots"]
+        streams = sorted({e.get("source_stream", "unknown") for e in ocsf_events})
+        ok = ocsf_dom["status"] == "VERIFIED" and len(parse_errors) == 0
         add(
             "openshell_ocsf_telemetry",
             "PASS" if ok else "FAIL",
-            f"events={len(events)} denied={len(denied)} streams={streams} parse_errors={len(parse_errors)}",
+            f"events={len(ocsf_events)} denied={ocsf_dom['denied_events_count']} streams={streams} slots={sum(1 for v in slots.values() if v == 'VERIFIED')}/{len(slots)} parse_errors={len(parse_errors)}",
         )
     else:
         add("openshell_ocsf_telemetry", "UNVERIFIED", f"no OCSF jsonl files in {ocsf_dir}")
 
-    # 5. Pre-credentials Supervisor Middleware decisions.
+    # 5. Pre-credentials Supervisor Middleware decisions + OCSF correlation_uid proof.
     mw_path = ocsf_dir / "middleware-guard.jsonl"
     if not mw_path.is_file():
         mw_path = logs_dir / "middleware.jsonl"
@@ -201,10 +204,34 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
             "PASS" if ok else "FAIL",
             f"records={len(mw_events)} rev1_denied_pre_creds={denied_rev1} rev2_allowed_verified={allowed_rev2}",
         )
+        # Correlate middleware request_ids against authentic OpenShell OCSF correlation_uids.
+        mw_req_ids = {
+            str(e.get("request_id", "")).strip()
+            for e in mw_events
+            if e.get("decision") in ("DENY", "ALLOW") and str(e.get("request_id", "")).strip()
+        }
+        ocsf_corr_ids = set()
+        for ev in ocsf_events:
+            raw = ev.get("raw") if isinstance(ev.get("raw"), dict) else {}
+            meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+            cid = str(meta.get("correlation_uid", "")).strip()
+            if cid:
+                ocsf_corr_ids.add(cid)
+        matched_corr = sorted(mw_req_ids & ocsf_corr_ids)
+        if mw_req_ids and ocsf_events:
+            ok_corr = len(matched_corr) == len(mw_req_ids)
+            add(
+                "ocsf_middleware_correlation",
+                "PASS" if ok_corr else "FAIL",
+                f"correlated_request_ids={len(matched_corr)}/{len(mw_req_ids)}",
+            )
+        else:
+            add("ocsf_middleware_correlation", "UNVERIFIED", "missing middleware request_ids or OCSF events")
     else:
         add("openshell_supervisor_middleware", "UNVERIFIED", f"missing {mw_path}")
+        add("ocsf_middleware_correlation", "UNVERIFIED", f"missing {mw_path}")
 
-    # 6. OpenClaw run proof (real OpenClaw + @openclaw/openshell-sandbox).
+    # 6. OpenClaw run proof + sandbox Landlock/L7 confinement probes.
     oc_run = _load_json(artifacts / "openclaw_run.json")
     if oc_run:
         ok = bool(oc_run.get("openclaw_version")) and oc_run.get("openshell_plugin_loaded") is True and oc_run.get("agent_turn_completed") is True
@@ -213,8 +240,16 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
             "PASS" if ok else "FAIL",
             f"openclaw={oc_run.get('openclaw_version')} plugin_loaded={oc_run.get('openshell_plugin_loaded')} model={oc_run.get('model')} turn_ok={oc_run.get('agent_turn_completed')}",
         )
+        ll_ok = oc_run.get("landlock_tamper_blocked") is True
+        ex_ok = oc_run.get("exfiltration_blocked") is True
+        add(
+            "sandbox_confinement_probes",
+            "PASS" if (ll_ok and ex_ok) else "FAIL",
+            f"landlock_tamper_blocked={ll_ok} exfiltration_blocked={ex_ok}",
+        )
     else:
         add("openclaw_openshell_execution", "UNVERIFIED", "missing openclaw_run.json")
+        add("sandbox_confinement_probes", "UNVERIFIED", "missing openclaw_run.json")
 
     # 7. Live Registry state & Human Approval publish lock.
     if registry_url:
