@@ -198,10 +198,10 @@
         stlFilename = "polaris_flange_" + slotKey + ".stl";
       }
 
+      // Keep artifactSha independent of draft payloads so an unverified draft cannot self-attest its own digest.
       const artifactSha =
         (receipt && receipt.artifact_sha256) ||
         (revEntry && revEntry.artifact_sha256) ||
-        (draft && draft.artifact_sha256) ||
         (report && report.artifact_sha256) ||
         null;
 
@@ -813,6 +813,23 @@
     el("pipe-" + stageKey + "-detail").textContent = detailText;
   }
 
+  function findVerifiedPendingRev2Draft(state, rev2Record) {
+    if (!rev2Record || rev2Record.verdict !== "PASS") return null;
+    if (!rev2Record.artifactSha || !rev2Record.receiptId) return null;
+    const drafts = Array.isArray(state && state.drafts) ? state.drafts : [];
+    return (
+      drafts.find(function (d) {
+        return (
+          d &&
+          d.status === "DRAFT_PENDING_HUMAN_APPROVAL" &&
+          normalizeRevSlot(d.revision) === "rev2" &&
+          d.artifact_sha256 === rev2Record.artifactSha &&
+          d.receipt_id === rev2Record.receiptId
+        );
+      }) || null
+    );
+  }
+
   function renderPipelineCard(state, records) {
     const wo = state && state.work_order ? state.work_order : null;
     const drafts = Array.isArray(state && state.drafts) ? state.drafts : [];
@@ -925,14 +942,12 @@
       );
     }
 
-    // 4. Shipper
-    const pendingDraft = drafts.find(function (d) {
-      return d.status === "DRAFT_PENDING_HUMAN_APPROVAL";
-    });
+    // 4. Shipper — require positive, independent Rev 2 receipt + digest match before claiming locked Rev 2 draft.
+    const verifiedRev2Draft = findVerifiedPendingRev2Draft(state, records.rev2);
     const mwDenied = mwEvents.filter(function (e) {
       return String(e.decision || "").toUpperCase() === "DENY";
     }).length;
-    if (pendingDraft) {
+    if (verifiedRev2Draft) {
       const blockedNote =
         mwDenied > 0 || quarantine.length > 0
           ? "Rev 1 blocked (" +
@@ -945,7 +960,7 @@
         "shipper",
         "is-draft",
         "🔒",
-        "DRAFT #" + pendingDraft.draft_id + " LOCKED",
+        "DRAFT #" + verifiedRev2Draft.draft_id + " LOCKED",
         blockedNote +
           "Rev 2 draft accepted pending human approval; autonomous /v1/publish remains locked (403)."
       );
@@ -970,7 +985,7 @@
     // Pipeline header badge
     const pBadge = el("badge-pipeline");
     pBadge.classList.remove("badge-pass", "badge-draft", "badge-fail", "badge-unverified");
-    if (pendingDraft) {
+    if (verifiedRev2Draft) {
       pBadge.classList.add("badge-draft");
       pBadge.textContent = "🔒 HUMAN GATE";
     } else if (hasFail) {
@@ -1681,14 +1696,7 @@
       appState.viewer.setSequenceContext({ ready: false });
       return;
     }
-    const drafts = Array.isArray(state && state.drafts) ? state.drafts : [];
-    const matchedRev2Draft = drafts.find(function (d) {
-      if (d.status !== "DRAFT_PENDING_HUMAN_APPROVAL") return false;
-      if (normalizeRevSlot(d.revision) !== "rev2") return false;
-      if (!r2.artifactSha || d.artifact_sha256 !== r2.artifactSha) return false;
-      if (r2.receiptId && d.receipt_id !== r2.receiptId) return false;
-      return true;
-    });
+    const matchedRev2Draft = findVerifiedPendingRev2Draft(state, r2);
     const r1Watertight =
       r1.watertight === true
         ? "watertight (0 open edges)"

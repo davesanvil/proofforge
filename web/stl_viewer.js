@@ -863,7 +863,7 @@
       );
     }
 
-    // 5. 6x Magnified Circular Inspection Loupe Inset
+    // 5. Magnified Circular Inspection Loupe Inset
     if (this.cam.loupeAlpha > 0.02) {
       this._drawInspectionLoupe(ctx, w, h, timeSec);
     }
@@ -1720,8 +1720,8 @@
   };
 
   /**
-   * 6x Magnified Circular Inspection Loupe Inset (bottom-left of viewport).
-   * Explicitly labeled "6× MAGNIFIED BORE INSET — EXAGGERATED FOR CLARITY".
+   * Magnified Circular Inspection Loupe Inset (bottom-left of viewport).
+   * Explicitly labeled "MAGNIFIED BORE INSET — EXAGGERATED FOR CLARITY".
    */
   ProofForgeSTLViewer.prototype._drawInspectionLoupe = function (
     ctx,

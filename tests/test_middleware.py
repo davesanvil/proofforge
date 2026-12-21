@@ -198,6 +198,11 @@ class TestProofForgeGuardMiddleware(unittest.TestCase):
     def test_rejects_non_loopback_override_and_missing_metadata(self) -> None:
         from google.protobuf import struct_pb2
 
+        with self.assertRaises(ValueError):
+            guard.DigestVerifierClient("http://evil.example:18400")
+        with self.assertRaises(ValueError):
+            guard.DigestVerifierClient("http://127.0.0.1:18400/unexpected?x=1")
+
         bad_cfg = struct_pb2.Struct()
         bad_cfg["registry_verify_url"] = "http://evil.example:18400"
         val_resp = self.servicer.ValidateConfig(

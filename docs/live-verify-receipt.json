@@ -32,7 +32,7 @@
       "rev2_hmac_receipt": "hmac_ok=True verdict=PASS sha_match=True",
       "openshell_prover_worker": "result=within_boundary domains=['filesystem','network_l4','network_rest','process','landlock']",
       "openshell_prover_counterexample": "result=exceeds_boundary counterexample_host=untrusted-vendor.example domain=network",
-      "openshell_ocsf_telemetry": "events=181 denied=18 prohibited_net_denial=True streams=['gateway','supervisor'] slots=5/5 parse_errors=0",
+      "openshell_ocsf_telemetry": "events=183 denied=19 prohibited_net_denial=True streams=['gateway','supervisor'] slots=5/5 parse_errors=0",
       "openshell_supervisor_middleware": "records=3 rev1_denied_pre_creds=True rev2_allowed_verified=True",
       "ocsf_middleware_correlation": "rev1_deny_corr=1 rev2_allow_corr=1 distinct=True",
       "openclaw_openshell_execution": "openclaw=OpenClaw 2026.12.16 (012a457) plugin_loaded=True model=ollama/qwen2.5:7b turn_ok=True",
@@ -44,7 +44,8 @@
   "security_and_teardown_proof": {
     "loopback_only_binds": ["127.0.0.1:17670", "127.0.0.1:18400", "127.0.0.1:50051"],
     "draft_release_notes_persisted": "Rev 2 nominal 64.000 mm verified fit",
-    "deleted_owned_sandboxes": ["oc-0se5o5x4rx9tcrv1", "pf-machinist"],
+    "deleted_owned_sandboxes": ["oc-0se5o5x4rx9tcrv1", "pf-mach-b8ba92dc"],
+    "pid_identity_verified_teardown": true,
     "restored_prior_active_gateway": true
   },
   "workshop_console_live_evidence": {

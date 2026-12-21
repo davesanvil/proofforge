@@ -78,12 +78,16 @@ class MiddlewareAuditLog:
 
 
 def _is_loopback_http_url(raw_url: str) -> bool:
-    """Permit only http/https loopback URLs to prevent SSRF via middleware config overrides."""
+    """Permit only bare http/https loopback origin URLs to prevent SSRF via verifier URLs."""
     try:
         parsed = urllib.parse.urlparse(raw_url)
     except ValueError:
         return False
     if parsed.scheme not in {"http", "https"}:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
         return False
     host = (parsed.hostname or "").lower()
     return host in {"127.0.0.1", "localhost", "::1"}
@@ -93,7 +97,10 @@ class DigestVerifierClient:
     """Queries the trusted local ProofForge Registry for verified STL digests."""
 
     def __init__(self, default_base_url: str, timeout_s: float = 0.8) -> None:
-        self._default_base_url = default_base_url.rstrip("/")
+        cleaned = default_base_url.strip().rstrip("/")
+        if not _is_loopback_http_url(cleaned):
+            raise ValueError(f"default verifier registry_url must be a bare http/https loopback URL: {default_base_url!r}")
+        self._default_base_url = cleaned
         self._timeout_s = timeout_s
 
     def verify(
@@ -107,7 +114,9 @@ class DigestVerifierClient:
     ) -> tuple[bool, dict]:
         if override_base_url and not _is_loopback_http_url(override_base_url):
             return False, {"error": "invalid_verifier_override_url"}
-        base = (override_base_url or self._default_base_url).rstrip("/")
+        base = (override_base_url or self._default_base_url).strip().rstrip("/")
+        if not _is_loopback_http_url(base):
+            return False, {"error": "invalid_verifier_base_url"}
         params: dict[str, str] = {"sha256": artifact_sha256, "order_id": order_id}
         if revision:
             params["revision"] = revision

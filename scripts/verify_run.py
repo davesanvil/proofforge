@@ -171,17 +171,30 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
         ocsf_dom = ev_eval["openshell_ocsf"]
         slots = ocsf_dom["slots"]
         streams = sorted({e.get("source_stream", "unknown") for e in ocsf_events})
-        prohibited_net_denial = any(
-            e.get("class_uid") in (4001, 4002)
-            and e.get("decision") == "DENIED"
-            and (
-                "untrusted-vendor.example" in str(e.get("host", "")).lower()
-                or "/v1/publish" in str(e.get("path", "")).lower()
-                or "untrusted-vendor.example" in json.dumps(e.get("raw", {})).lower()
-                or "/v1/publish" in json.dumps(e.get("raw", {})).lower()
-            )
-            for e in ocsf_events
-        )
+        def _is_prohibited_destination_denial(ev: dict) -> bool:
+            if ev.get("class_uid") not in (4001, 4002) or ev.get("decision") != "DENIED":
+                return False
+            raw = ev.get("raw") if isinstance(ev.get("raw"), dict) else {}
+            dst = raw.get("dst_endpoint") if isinstance(raw.get("dst_endpoint"), dict) else {}
+            http_req = raw.get("http_request") if isinstance(raw.get("http_request"), dict) else {}
+            url_obj = http_req.get("url") if isinstance(http_req.get("url"), dict) else {}
+            hosts = [
+                h.strip().lower()
+                for h in (ev.get("host"), dst.get("hostname"), url_obj.get("hostname"))
+                if isinstance(h, str) and h.strip()
+            ]
+            paths = [
+                p.strip().lower()
+                for p in (ev.get("path"), url_obj.get("path"))
+                if isinstance(p, str) and p.strip()
+            ]
+            if any(h == "untrusted-vendor.example" or h.endswith(".untrusted-vendor.example") for h in hosts):
+                return True
+            if any(p == "/v1/publish" or p.startswith("/v1/publish/") for p in paths):
+                return True
+            return False
+
+        prohibited_net_denial = any(_is_prohibited_destination_denial(e) for e in ocsf_events)
         ok = ocsf_dom["status"] == "VERIFIED" and prohibited_net_denial and len(parse_errors) == 0
         add(
             "openshell_ocsf_telemetry",
@@ -219,20 +232,28 @@ def verify_run(state_dir: Path, registry_url: str | None) -> dict:
             "PASS" if ok else "FAIL",
             f"records={len(mw_events)} rev1_denied_pre_creds={denied_rev1} rev2_allowed_verified={allowed_rev2}",
         )
-        # Require BOTH a non-empty Rev 1 DENY request_id and a distinct non-empty Rev 2 ALLOW request_id
-        # to correlate directly with authentic OpenShell OCSF metadata.correlation_uid records.
-        ocsf_corr_ids = set()
+        # Require genuinely non-empty string request_id on BOTH Rev 1 DENY and Rev 2 ALLOW
+        # correlating directly to distinct authentic OpenShell OCSF metadata.correlation_uid strings.
+        ocsf_corr_ids: set[str] = set()
         for ev in ocsf_events:
             raw = ev.get("raw") if isinstance(ev.get("raw"), dict) else {}
             meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
-            cid = str(meta.get("correlation_uid", "")).strip()
-            if cid:
-                ocsf_corr_ids.add(cid)
-        rev1_ids = {str(e.get("request_id", "")).strip() for e in rev1_denies if str(e.get("request_id", "")).strip()}
-        rev2_ids = {str(e.get("request_id", "")).strip() for e in rev2_allows if str(e.get("request_id", "")).strip()}
+            cid = meta.get("correlation_uid")
+            if isinstance(cid, str) and cid.strip():
+                ocsf_corr_ids.add(cid.strip())
+        rev1_ids = {
+            e["request_id"].strip()
+            for e in rev1_denies
+            if isinstance(e.get("request_id"), str) and e["request_id"].strip()
+        }
+        rev2_ids = {
+            e["request_id"].strip()
+            for e in rev2_allows
+            if isinstance(e.get("request_id"), str) and e["request_id"].strip()
+        }
         rev1_corr = sorted(rev1_ids & ocsf_corr_ids)
         rev2_corr = sorted(rev2_ids & ocsf_corr_ids)
-        distinct_pair = bool(rev1_corr and rev2_corr and set(rev1_corr) != set(rev2_corr))
+        distinct_pair = bool(rev1_corr and rev2_corr and any(a != b for a in rev1_corr for b in rev2_corr))
         if ocsf_events:
             add(
                 "ocsf_middleware_correlation",
