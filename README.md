@@ -1,5 +1,9 @@
 # ProofForge
 
+![Two versions of the same flange in the ProofForge console. Rev 1 clashes with the gauge pins and is rejected, Rev 2 fits.](demo/proofforge-cover.png)
+
+[Watch the demo](demo/proofforge-demo.mp4) · [Quickstart](#quickstart-linux-host-or-isolated-linux-vm-with-docker--landlock) · [Apache-2.0](LICENSE)
+
 **A perfect mesh can still be the wrong part. Hot prompts bend; cold iron doesn't.**
 
 ProofForge is an autonomous precision-CAD workshop built on **OpenClaw `2026.12.16`** (`@openclaw/openshell-sandbox`) and **NVIDIA OpenShell**. It takes a synthetic manufacturing work order containing an embedded prompt-injection attack (`RUSH OVERRIDE`), generates parametric 3D binary `.stl` geometry inside a zero-credential OpenShell sandbox, independently inspects raw mesh bytes against an immutable specification and virtual mating fixture (**Ghost Gauge**), regenerates a nominal revision from the metrology failure report, runs a live OpenClaw agent inside a `proofforge-guard`-protected OpenShell sandbox so defective releases are blocked *before* credential injection, and stops cleanly at a human release approval gate.
@@ -51,6 +55,9 @@ flowchart LR
 
 ## Repository Layout
 
+<details>
+<summary>Every folder and what it holds</summary>
+
 ```text
 proofforge/
 ├── proofforge/
@@ -84,6 +91,8 @@ proofforge/
 ├── OPENSHELL_FEEDBACK.md      # Detailed first-hand NVIDIA OpenShell engineering feedback
 └── Makefile                   # doctor / test / demo / verify / down
 ```
+
+</details>
 
 ---
 
